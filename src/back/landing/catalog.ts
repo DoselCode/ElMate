@@ -110,6 +110,16 @@ export async function listShopProducts(f: ShopFilters): Promise<{ rows: PublicPr
   return products({ ...query, sort: f.sort, limit: SHOP_PAGE_SIZE, offset: (f.page - 1) * SHOP_PAGE_SIZE });
 }
 
+/**
+ * Cuántos productos hay con esos filtros, sin importar la página. Pasado el final, Supabase responde error
+ * (rango inválido) en vez del total, así que la tienda lo pide aparte para volver a la última página.
+ */
+export async function countShopProducts(f: ShopFilters): Promise<number> {
+  const query = await shopQueryFilters(f);
+  if (!query) return 0;
+  return (await products({ ...query, sort: f.sort, limit: 1, offset: 0 })).total;
+}
+
 /** Opciones de los filtros laterales con su cantidad. Si fallan, la tienda se ve sin barra lateral. */
 export async function getShopFacets(f: ShopFilters): Promise<ShopFacets> {
   const query = await shopQueryFilters(f);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ShopFilters } from "./types";
-import { activeFilterCount, offerableFacets, parseShopFilters, shopQuery, toggleValue } from "./shop-filters";
+import { activeFilterCount, lastPage, offerableFacets, parseShopFilters, shopQuery, toggleValue } from "./shop-filters";
 import { EMPTY_FACETS } from "./types";
 
 const full: ShopFilters = {
@@ -79,6 +79,18 @@ describe("shopQuery", () => {
 
   it("keeps page when asked explicitly", () => {
     expect(fromQuery(shopQuery(full, { page: 4 })).page).toBe(4);
+  });
+});
+
+describe("lastPage", () => {
+  it("is the page that holds the last product", () => {
+    expect(lastPage(71, 12)).toBe(6);
+    expect(lastPage(72, 12)).toBe(6);
+    expect(lastPage(73, 12)).toBe(7);
+    expect(lastPage(5, 12)).toBe(1);
+  });
+  it("is 1 for an empty catalog", () => {
+    expect(lastPage(0, 12)).toBe(1);
   });
 });
 

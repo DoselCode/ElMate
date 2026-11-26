@@ -83,6 +83,11 @@ export function shopQuery(f: ShopFilters, patch: Partial<ShopFilters> = {}): str
   });
 }
 
+/** Última página con productos (1 si no hay ninguno). */
+export function lastPage(total: number, pageSize: number): number {
+  return Math.max(1, Math.ceil(total / pageSize));
+}
+
 export function toggleValue(list: string[], key: string): string[] {
   return list.includes(key) ? list.filter((v) => v !== key) : [...list, key];
 }
