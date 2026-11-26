@@ -885,3 +885,199 @@ describe("web editable desde Datos del local", () => {
     await expect(rows("update public.store_settings set home_texts = '[]' where id = 1")).rejects.toThrow();
   });
 });
+
+describe("auditoría QA: NaN, caja, permisos, promos y unidades", () => {
+  let sessionId: string;
+  let grabadoId: string; // sin control de stock: así el NaN llegaba hasta la venta sin tocar el stock
+
+  beforeAll(async () => {
+    sessionId = (await rows("select id from public.cash_sessions where status = 'abierta'"))[0].id;
+    await saveProduct(adminId, { name: "Grabado QA", slug: "grabado-qa", track_stock: false, variants: [{ sku: "QA-GRAB", price: 1000 }] });
+    grabadoId = (await variantBySku("QA-GRAB")).id;
+  });
+
+  it("una venta con cantidad o descuento NaN se rechaza y no guarda nada", async () => {
+    const count = async () => (await rows("select count(*)::int as n from public.sales"))[0].n;
+    const before = await count();
+    const item = (extra: Row) => [{ variant_id: grabadoId, quantity: 1, ...extra }];
+    await expect(sell(staffId, sessionId, "Efectivo", item({ quantity: "NaN" }))).rejects.toThrow(/Cantidad inválida/);
+    await expect(sell(staffId, sessionId, "Efectivo", item({ discount_amount: "NaN" }))).rejects.toThrow(/Descuento inválido/);
+    await expect(sell(staffId, sessionId, "Efectivo", item({ discount_pct: "NaN" }))).rejects.toThrow(/Descuento inválido/);
+    await expect(sell(staffId, sessionId, "Efectivo", item({}), "NaN" as unknown as number)).rejects.toThrow(/Descuento inválido/);
+    expect(await count()).toBe(before);
+    const [s] = await as(staffId, () => rows("select expected_cash::text from public.cash_session_summary where session_id = $1", [sessionId]));
+    expect(s.expected_cash).not.toBe("NaN");
+  });
+
+  it("save_product rechaza precio, precio anterior, costo, ganancia y stock NaN", async () => {
+    const variant = (extra: Row) => ({ name: "Mate NaN", slug: "mate-nan", variants: [{ sku: "QA-NAN", price: 1000, ...extra }] });
+    await expect(saveProduct(adminId, variant({ price: "NaN" }))).rejects.toThrow(/Precio inválido/);
+    await expect(saveProduct(adminId, variant({ compare_at_price: "NaN" }))).rejects.toThrow(/Precio anterior inválido/);
+    await expect(saveProduct(adminId, variant({ cost: "NaN" }))).rejects.toThrow(/Costo inválido/);
+    await expect(saveProduct(adminId, variant({ margin_pct: "NaN" }))).rejects.toThrow(/% de ganancia inválido/);
+    await expect(saveProduct(adminId, variant({ min_stock: "NaN" }))).rejects.toThrow(/Stock mínimo inválido/);
+    await expect(saveProduct(adminId, variant({ initial_stock: "NaN" }))).rejects.toThrow(/Stock inicial inválido/);
+    expect(await rows("select 1 from public.products where slug = 'mate-nan'")).toHaveLength(0);
+    expect(await as("anon", () => rows("select 1 from public.public_products where slug = 'mate-nan'"))).toHaveLength(0);
+  });
+
+  it("stock, caja y promociones rechazan cantidades y montos NaN", async () => {
+    const v = await variantBySku("TERMO-1");
+    const cases: [string, unknown[], RegExp][] = [
+      ["select public.register_stock_in($1, 'NaN')", [v.id], /Cantidad inválida/],
+      ["select public.register_stock_in($1, 1, 'NaN')", [v.id], /Costo inválido/],
+      ["select public.adjust_stock($1, 'NaN', 'x')", [v.id], /Cantidad inválida/],
+      ["select public.count_stock($1, 'NaN')", [v.id], /Cantidad inválida/],
+      ["select public.open_cash_session($1, 'NaN')", [registerId], /Monto inválido/],
+      ["select public.add_cash_movement($1, 'ingreso', 'NaN', 'x')", [sessionId], /Monto inválido/],
+      ["select public.close_cash_session($1, 'NaN')", [sessionId], /Monto inválido/],
+      ["select public.close_cash_session($1, 100, 'NaN')", [sessionId], /Monto inválido/],
+      [
+        "select public.save_promotion($1::jsonb)",
+        [JSON.stringify({ name: "Promo NaN", slug: "promo-nan", items: [{ variant_id: v.id, promo_price: "NaN" }] })],
+        /Precio de promoción inválido/,
+      ],
+    ];
+    for (const [sql, params, message] of cases) {
+      await expect(as(adminId, () => rows(sql, params)), sql).rejects.toThrow(message);
+    }
+    expect((await variantBySku("TERMO-1")).stock).toBe(v.stock);
+    expect((await rows("select status from public.cash_sessions where id = $1", [sessionId]))[0].status).toBe("abierta");
+  });
+
+  it("la base rechaza NaN en toda columna numérica (montos y cantidades)", async () => {
+    await expect(rows("update public.store_settings set vat_rate = 'NaN' where id = 1")).rejects.toThrow(/not_nan/);
+    await expect(rows("insert into public.income_history (month, cash_amount) values ('2026-03-01', 'NaN')")).rejects.toThrow(/not_nan/);
+    await expect(rows("update public.sales set total = 'NaN' where id = (select id from public.sales limit 1)")).rejects.toThrow(/not_nan/);
+    const unguarded = await rows(`
+      select c.relname || '.' || a.attname as col
+        from pg_attribute a
+        join pg_class c on c.oid = a.attrelid
+       where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped
+         and a.atttypid = 'numeric'::regtype
+         and not exists (
+           select 1 from pg_constraint k
+            where k.conrelid = c.oid and k.contype = 'c' and k.convalidated and k.conkey = array[a.attnum]
+              and pg_get_constraintdef(k.oid) like '%''NaN''%')
+       order by 1`);
+    expect(unguarded).toEqual([]);
+  });
+
+  it("venta y movimiento bloquean la caja; el cierre la bloquea y solo cierra una abierta", async () => {
+    // PGlite es una sola conexión: la carrera no se puede reproducir acá, se fija cómo se toma el bloqueo
+    const def = async (fn: string) => (await rows("select pg_get_functiondef($1::regprocedure) as d", [fn]))[0].d as string;
+    expect(await def("public.create_sale(uuid, uuid, jsonb, numeric, text, text, boolean)")).toMatch(/status = 'abierta'\s+for share/i);
+    expect(await def("public.add_cash_movement(uuid, public.cash_movement_type, numeric, text)")).toMatch(/status = 'abierta'\s+for share/i);
+    const close = await def("public.close_cash_session(uuid, numeric, numeric, text)");
+    expect(close).toMatch(/status = 'abierta'\s+for update/i);
+    expect(close).toMatch(/where id = p_session_id and status = 'abierta';/i);
+  });
+
+  it("anon no ejecuta save_promotion ni las funciones nuevas de public", async () => {
+    const can = async (role: string, fn: string) =>
+      (await rows("select has_function_privilege($1, $2, 'execute') as ok", [role, fn]))[0].ok;
+    expect(await can("anon", "public.save_promotion(jsonb)")).toBe(false);
+    expect(await can("authenticated", "public.save_promotion(jsonb)")).toBe(true);
+
+    await rows("create function public.qa_nueva() returns integer language sql as 'select 1'");
+    expect(await can("anon", "public.qa_nueva()")).toBe(false);
+    expect(await can("authenticated", "public.qa_nueva()")).toBe(false);
+    await rows("drop function public.qa_nueva()");
+
+    // ninguna función de public queda abierta a PUBLIC (acl null = permisos por defecto = PUBLIC puede ejecutar)
+    const open = await rows(`
+      select p.oid::regprocedure::text as fn from pg_proc p
+       where p.pronamespace = 'public'::regnamespace
+         and (p.proacl is null or exists (select 1 from aclexplode(p.proacl) x where x.grantee = 0 and x.privilege_type = 'EXECUTE'))
+       order by 1`);
+    expect(open).toEqual([]);
+    // lo que usa la web pública sigue habilitado
+    expect(await can("anon", "public.shop_facets(jsonb)")).toBe(true);
+    expect(await can("anon", "public.web_key(text)")).toBe(true);
+  });
+
+  it("las promos públicas solo cuentan y listan productos visibles, no archivados y activos", async () => {
+    const one = (slug: string, extra: Row = {}) =>
+      saveProduct(adminId, { name: `Promo ${slug}`, slug, variants: [{ sku: slug, price: 1000 }], ...extra });
+    const visibleId = await one("qa-promo-visible");
+    await one("qa-promo-oculto", { is_visible: false });
+    await one("qa-promo-archivado");
+    await rows("update public.products set archived_at = now() where slug = 'qa-promo-archivado'");
+    // visible por otra variante, pero la de la promo está inactiva
+    await saveProduct(adminId, {
+      name: "Promo inactiva", slug: "qa-promo-inactiva", option_names: ["Color"],
+      variants: [
+        { sku: "qa-promo-inactiva", attributes: { Color: "A" }, price: 1000, active: false },
+        { sku: "qa-promo-inactiva-b", attributes: { Color: "B" }, price: 1000 },
+      ],
+    });
+    const skus = ["QA-PROMO-VISIBLE", "QA-PROMO-OCULTO", "QA-PROMO-ARCHIVADO", "QA-PROMO-INACTIVA"];
+    const items = await Promise.all(skus.map(async (sku) => ({ variant_id: (await variantBySku(sku)).id, promo_price: 500 })));
+    await as(adminId, () => rows("select public.save_promotion($1::jsonb)", [JSON.stringify({ name: "Promo QA", slug: "promo-qa", items })]));
+
+    const [promo] = await as("anon", () => rows("select * from public.public_promotions where slug = 'promo-qa'"));
+    expect(promo.product_count).toBe(1);
+    expect(Object.keys(promo)).toEqual([
+      "id", "name", "slug", "description", "show_card", "card_title", "card_text", "card_cta", "starts_at", "ends_at",
+      "product_count", "card_image",
+    ]);
+    const listed = await as("anon", () => rows("select * from public.public_promotion_products where promotion_slug = 'promo-qa'"));
+    expect(listed).toEqual([{ promotion_slug: "promo-qa", product_id: visibleId }]);
+  });
+
+  it("no deja pasar de kg a unidad mientras el stock tiene decimales", async () => {
+    const yerba = { name: "Yerba suelta QA", slug: "yerba-suelta-qa", unit: "kg", variants: [{ sku: "QA-SUELTA", price: 9000, initial_stock: 2.5 }] };
+    const id = await saveProduct(adminId, yerba);
+    const v = await variantBySku("QA-SUELTA");
+    const unit = async () => (await rows("select unit from public.products where id = $1", [id]))[0].unit;
+    const toUnits = { ...yerba, id, unit: "unidad", variants: [{ id: v.id, sku: "QA-SUELTA", price: 9000 }] };
+
+    await expect(saveProduct(adminId, toUnits)).rejects.toThrow(/No se puede pasar a unidades: el stock tiene decimales/);
+    expect(await unit()).toBe("kg");
+
+    // con el stock entero se puede, y lo demás del producto se guarda como siempre
+    await as(adminId, () => rows("select public.adjust_stock($1, 0.5, 'Redondeo')", [v.id]));
+    await saveProduct(adminId, { ...toUnits, variants: [{ id: v.id, sku: "QA-SUELTA", price: 9500 }] });
+    expect(await unit()).toBe("unidad");
+    const after = await variantBySku("QA-SUELTA");
+    expect(after.stock).toBe(3);
+    expect(Number(after.price)).toBe(9500);
+  });
+
+  it("una venta y un cierre normales siguen igual; una caja cerrada no recibe nada ni se vuelve a cerrar", async () => {
+    const summary = async () =>
+      (await as(staffId, () => rows("select expected_cash::float from public.cash_session_summary where session_id = $1", [sessionId])))[0];
+    const before = await summary();
+    const sale = await sell(staffId, sessionId, "Efectivo", [{ variant_id: grabadoId, quantity: 2 }]);
+    expect(Number(sale.total)).toBe(1600); // 2 × 1000 − 20 % en efectivo
+    await as(staffId, () => rows("select public.add_cash_movement($1, 'ingreso', 100, 'Cambio')", [sessionId]));
+    const expected = before.expected_cash + 1600 + 100;
+    expect((await summary()).expected_cash).toBe(expected);
+
+    await as(staffId, () => rows("select public.close_cash_session($1, $2, 0, 'Cierre QA')", [sessionId, expected]));
+    const closed = async () =>
+      (await rows("select status, expected_cash::float, counted_cash::float, difference::float, notes from public.cash_sessions where id = $1", [sessionId]))[0];
+    const first = await closed();
+    expect(first).toEqual({ status: "cerrada", expected_cash: expected, counted_cash: expected, difference: 0, notes: "Cierre QA" });
+
+    await expect(sell(staffId, sessionId, "Efectivo", [{ variant_id: grabadoId, quantity: 1 }])).rejects.toThrow(/no está abierta/);
+    await expect(as(staffId, () => rows("select public.add_cash_movement($1, 'egreso', 1, 'x')", [sessionId]))).rejects.toThrow(/no está abierta/);
+    await expect(as(adminId, () => rows("select public.close_cash_session($1, 1, 0, 'Otra vez')", [sessionId]))).rejects.toThrow(/no está abierta/);
+    expect(await closed()).toEqual(first);
+  });
+});
+
+describe("migraciones-completas.sql", () => {
+  it("tiene todas las migraciones de supabase/migrations, en orden y al día", () => {
+    const lf = (s: string) => s.replace(/\r\n/g, "\n");
+    const all = lf(readFileSync(path.join(root, "supabase/migraciones-completas.sql"), "utf8"));
+    const files = readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort();
+    const marks = [...all.matchAll(/^-- ===== supabase\/migrations\/(.+) =====$/gm)];
+    expect(marks.map((m) => m[1])).toEqual(files);
+    marks.forEach((m, i) => {
+      const end = i + 1 < marks.length ? marks[i + 1].index : all.length;
+      const segment = all.slice(m.index + m[0].length, end).trim();
+      expect(segment, m[1]).toBe(lf(readFileSync(path.join(migrationsDir, m[1]), "utf8")).trim());
+    });
+  });
+});

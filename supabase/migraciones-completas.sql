@@ -2584,3 +2584,1070 @@ grant select on public.public_promotions, public.public_promotion_products to an
 grant execute on function public.save_promotion(jsonb) to authenticated;
 
 
+-- ===== supabase/migrations/20261116000000_instagram_posts.sql =====
+-- Publicaciones de Instagram de la home: se cargan en "Datos del local" pegando el link de cada una
+-- (hasta 6, la más nueva primero) y la web las muestra incrustadas.
+
+alter table public.store_settings
+  add column instagram_posts text[] not null default '{}'
+  check (cardinality(instagram_posts) <= 6);
+
+-- Se agrega al final de la vista (create or replace no permite reordenar columnas); los permisos se mantienen.
+create or replace view public.public_store_info as
+select name, tagline, logo, phone, whatsapp_number, email, address, instagram_url, facebook_url,
+       hours_weekdays, hours_saturday, hours_sunday, instagram_posts
+from public.store_settings;
+
+
+-- ===== supabase/migrations/20261116000001_sin_email_ni_facebook.sql =====
+-- La web solo muestra Instagram y WhatsApp: se borran los datos de email y Facebook del local
+-- y se quitan de la vista pública (las columnas de store_settings quedan, sin uso).
+
+update public.store_settings set email = null, facebook_url = null;
+
+drop view public.public_store_info;
+create view public.public_store_info as
+select name, tagline, logo, phone, whatsapp_number, address, instagram_url,
+       hours_weekdays, hours_saturday, hours_sunday, instagram_posts
+from public.store_settings;
+
+revoke all on public.public_store_info from anon, authenticated;
+grant select on public.public_store_info to anon, authenticated;
+
+
+-- ===== supabase/migrations/20261116000002_registro_seguro.sql =====
+-- Registro seguro: solo es personal activo quien creó el admin (usuario con email ya confirmado) o el primero.
+--
+-- Antes todo usuario nuevo entraba como empleado ACTIVO, y eso dependía de tener apagado el registro público
+-- en Supabase Auth. Si ese interruptor falla o se vuelve a prender (por ejemplo el alta por teléfono con
+-- autoconfirmación, o el registro anónimo), cualquiera podía crearse una cuenta y ver el panel.
+-- Ahora un usuario que se registra solo (email sin confirmar, teléfono o anónimo) queda INACTIVO: la base no le
+-- da acceso (is_staff / is_admin exigen active) hasta que un admin lo active.
+
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  v_first boolean := not exists (select 1 from public.profiles);
+  v_created_by_admin boolean :=
+    coalesce(new.raw_app_meta_data ->> 'provider', '') = 'email'
+    and new.email_confirmed_at is not null
+    and not coalesce(new.is_anonymous, false);
+begin
+  insert into public.profiles (id, full_name, role, active)
+  values (
+    new.id,
+    left(coalesce(new.raw_user_meta_data ->> 'full_name', split_part(coalesce(new.email, ''), '@', 1)), 80),
+    case when v_first then 'admin'::public.app_role else 'empleado'::public.app_role end,
+    v_first or v_created_by_admin
+  );
+  return new;
+end $$;
+
+
+-- ===== supabase/migrations/20261117000000_sku_automatico_sin_choques.sql =====
+-- ElMate · el código automático (EM-00001…) ya no choca con códigos EM- existentes.
+-- Si la base recibe variantes con códigos EM- cargados a mano o migrados sin sincronizar la
+-- secuencia, next_sku() devolvía un código ocupado y no se podía crear ningún producto sin SKU.
+-- Es aditivo: no cambia ni borra datos.
+
+-- 1. Adelanta la secuencia hasta el mayor código EM- existente (nunca la atrasa).
+-- v = último número ya usado (por la secuencia o por un código existente); 0 = ninguno.
+select setval('public.sku_seq', greatest(s.v, 1), s.v > 0)
+from (
+  select greatest(
+    (select case when is_called then last_value else last_value - 1 end from public.sku_seq),
+    coalesce((select max(substring(sku from 4)::bigint) from public.product_variants where sku ~ '^EM-\d+$'), 0)
+  ) as v
+) s;
+
+-- 2. Saltea códigos ocupados por si vuelven a cargarse a mano por delante de la secuencia.
+create or replace function public.next_sku() returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  v_sku text;
+begin
+  loop
+    v_sku := 'EM-' || lpad(nextval('public.sku_seq')::text, 5, '0');
+    exit when not exists (select 1 from public.product_variants where sku = v_sku);
+  end loop;
+  return v_sku;
+end;
+$$;
+
+
+-- ===== supabase/migrations/20261118000000_promo_imagen_de_fondo.sql =====
+-- ElMate · imagen de fondo para la card de cada promoción en la home.
+-- Es aditivo: no borra datos. null = la web usa su imagen de fondo por defecto.
+
+alter table public.promotions
+  add column card_image text check (card_image is null or (char_length(card_image) <= 500 and card_image ~* '^https?://'));
+
+-- live_promotions es "select *": se recrea para que incluya la columna nueva (queda al final).
+create or replace view public.live_promotions as
+select * from public.promotions
+where active and starts_at <= now() and (ends_at is null or ends_at > now());
+
+-- La web la lee por la vista pública (columna nueva al final; los permisos se conservan).
+create or replace view public.public_promotions as
+select lp.id, lp.name, lp.slug, lp.description, lp.show_card, lp.card_title, lp.card_text, lp.card_cta, lp.starts_at, lp.ends_at,
+       (select count(distinct pv.product_id)::integer
+          from public.promotion_items pi join public.product_variants pv on pv.id = pi.variant_id
+         where pi.promotion_id = lp.id) as product_count,
+       lp.card_image
+from public.live_promotions lp;
+
+-- save_promotion() guarda también la imagen de fondo (vacía = la de por defecto).
+-- p = { id?, name, slug, description?, active?, starts_at?, ends_at?, show_card?, card_title?, card_text?,
+--       card_cta?, card_image?, items: [ { variant_id, promo_price } ] }
+create or replace function public.save_promotion(p jsonb) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_id uuid := nullif(p ->> 'id', '')::uuid;
+  v_items jsonb := coalesce(p -> 'items', '[]'::jsonb);
+begin
+  perform public.require_admin();
+  if jsonb_typeof(v_items) is distinct from 'array' then
+    raise exception 'Los productos de la promo tienen que ser una lista';
+  end if;
+
+  if v_id is null then
+    insert into public.promotions (name, slug, description, active, starts_at, ends_at, show_card, card_title, card_text, card_cta, card_image)
+    values (
+      btrim(p ->> 'name'), p ->> 'slug', coalesce(p ->> 'description', ''),
+      coalesce((p ->> 'active')::boolean, true), coalesce(nullif(p ->> 'starts_at', '')::timestamptz, now()),
+      nullif(p ->> 'ends_at', '')::timestamptz, coalesce((p ->> 'show_card')::boolean, false),
+      nullif(btrim(p ->> 'card_title'), ''), nullif(btrim(p ->> 'card_text'), ''), nullif(btrim(p ->> 'card_cta'), ''),
+      nullif(btrim(p ->> 'card_image'), '')
+    ) returning id into v_id;
+  else
+    update public.promotions set
+      name = btrim(p ->> 'name'), slug = p ->> 'slug', description = coalesce(p ->> 'description', ''),
+      active = coalesce((p ->> 'active')::boolean, true),
+      starts_at = coalesce(nullif(p ->> 'starts_at', '')::timestamptz, starts_at),
+      ends_at = nullif(p ->> 'ends_at', '')::timestamptz,
+      show_card = coalesce((p ->> 'show_card')::boolean, false),
+      card_title = nullif(btrim(p ->> 'card_title'), ''), card_text = nullif(btrim(p ->> 'card_text'), ''),
+      card_cta = nullif(btrim(p ->> 'card_cta'), ''),
+      card_image = nullif(btrim(p ->> 'card_image'), '')
+     where id = v_id;
+    if not found then
+      raise exception 'La promoción no existe';
+    end if;
+    delete from public.promotion_items where promotion_id = v_id;
+  end if;
+
+  insert into public.promotion_items (promotion_id, variant_id, promo_price)
+  select v_id, (e ->> 'variant_id')::uuid, (e ->> 'promo_price')::numeric
+  from jsonb_array_elements(v_items) e;
+
+  return v_id;
+end $$;
+
+
+-- ===== supabase/migrations/20261118000001_web_tope_de_stock.sql =====
+-- ElMate · tope de cantidad en la web según el stock real.
+-- Es aditivo: no borra datos. public_variants suma max_quantity (al final, los permisos se conservan):
+--   * null  = el producto no lleva control de stock (servicios como grabados): sin tope propio.
+--   * 0..99 = cuánto se puede sumar al carrito. Se toma el stock entero (si es por kg y queda menos de
+--     1 kg, 1) y se corta en 99, el máximo del carrito: así un stock grande no se publica exacto.
+
+create or replace view public.public_variants as
+select pv.id, pv.product_id, pv.attributes, public.variant_label(pv.attributes, p.option_names) as label,
+       (case when lp.promo_price < pv.price then lp.promo_price else pv.price end)::numeric(12, 2) as price,
+       (case when lp.promo_price < pv.price then pv.price else pv.compare_at_price end)::numeric(12, 2) as compare_at_price,
+       pv.image, (pv.stock > 0 or not p.track_stock) as in_stock,
+       (case when not p.track_stock then null
+             else least(greatest(floor(pv.stock), case when pv.stock > 0 then 1 else 0 end), 99) end)::integer as max_quantity
+from public.product_variants pv
+join public.products p on p.id = pv.product_id
+left join public.live_promo_prices lp on lp.variant_id = pv.id
+where pv.active and pv.price > 0 and p.is_visible and p.archived_at is null;
+
+
+-- ===== supabase/migrations/20261119000000_tienda_filtros.sql =====
+-- =============================================================================================
+-- Tienda: filtros laterales generados desde los datos.
+-- 1. web_key(): texto libre -> clave de URL (igual que slugify() en src/shared/slug.ts).
+-- 2. public_products suma brand_key, option_tags y option_tags_in_stock (al final de la vista).
+-- 3. shop_facets(): opciones de cada filtro con su cantidad, contando cada faceta con todos los
+--    filtros activos menos el suyo (facetas disyuntivas). Lee solo vistas públicas.
+-- =============================================================================================
+
+-- ---------------------------------------------------------------------------------------------
+-- 1. Clave de URL. Mantener igual a slugify(): sin tildes, minúsculas, solo a-z 0-9 y guiones.
+-- ---------------------------------------------------------------------------------------------
+create or replace function public.web_key(t text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+  select left(
+    trim(both '-' from regexp_replace(
+      lower(translate(coalesce(t, ''),
+        'ÁÀÄÂÃÅÉÈËÊÍÌÏÎÓÒÖÔÕÚÙÜÛÑÇáàäâãåéèëêíìïîóòöôõúùüûñç',
+        'AAAAAAEEEEIIIIOOOOOUUUUNCaaaaaaeeeeiiiiooooouuuunc')),
+      '[^a-z0-9]+', '-', 'g')),
+    80)
+$$;
+
+-- ---------------------------------------------------------------------------------------------
+-- 2. public_products con las claves para filtrar. Mismas columnas que antes, más tres al final.
+-- ---------------------------------------------------------------------------------------------
+create or replace view public.public_products as
+select
+  p.id, p.name, p.slug, p.description, p.images, p.badge, p.is_featured, p.option_names, p.created_at,
+  p.brand, p.unit,
+  c.name as category_name, c.slug as category_slug,
+  cheapest.variant_id,
+  cheapest.price,
+  cheapest.compare_at_price,
+  case when cheapest.compare_at_price is not null
+       then round(100 * (1 - cheapest.price / cheapest.compare_at_price))::integer end as discount_pct,
+  stats.variant_count,
+  stats.has_price_range,
+  stats.in_stock,
+  p.show_in_news,
+  p.web_order,
+  p.customization_label,
+  nullif(public.web_key(p.brand), '') as brand_key,
+  tags.option_tags,
+  tags.option_tags_in_stock
+from public.products p
+left join public.categories c on c.id = p.category_id
+cross join lateral (
+  select pv.id as variant_id,
+         (case when lp.promo_price < pv.price then lp.promo_price else pv.price end)::numeric(12, 2) as price,
+         (case when lp.promo_price < pv.price then pv.price else pv.compare_at_price end)::numeric(12, 2) as compare_at_price
+  from public.product_variants pv
+  left join public.live_promo_prices lp on lp.variant_id = pv.id
+  where pv.product_id = p.id and pv.active and pv.price > 0
+  order by 2, pv.created_at
+  limit 1
+) cheapest
+cross join lateral (
+  select count(*)::integer as variant_count,
+         count(distinct case when lp.promo_price < pv.price then lp.promo_price else pv.price end) > 1 as has_price_range,
+         coalesce(bool_or(pv.stock > 0 or not p.track_stock), false) as in_stock
+  from public.product_variants pv
+  left join public.live_promo_prices lp on lp.variant_id = pv.id
+  where pv.product_id = p.id and pv.active and pv.price > 0
+) stats
+cross join lateral (
+  -- "opción:valor" de las variantes activas; las con stock aparte para el filtro "En stock"
+  select coalesce(array_agg(distinct t.tag order by t.tag), '{}') as option_tags,
+         coalesce(array_agg(distinct t.tag order by t.tag) filter (where t.available), '{}') as option_tags_in_stock
+  from (
+    select public.web_key(a.key) || ':' || public.web_key(a.value) as tag,
+           (pv.stock > 0 or not p.track_stock) as available
+    from public.product_variants pv
+    cross join lateral jsonb_each_text(pv.attributes) a
+    where pv.product_id = p.id and pv.active and pv.price > 0
+      and public.web_key(a.key) <> '' and public.web_key(a.value) <> ''
+  ) t
+) tags
+where p.is_visible and p.archived_at is null;
+
+-- ---------------------------------------------------------------------------------------------
+-- 3. Facetas de la tienda.
+-- p_filters = { q?, category?, ids?[], brands?[], price_min?, price_max?, options?: {clave: [valores]},
+--               offers?, in_stock? }   (todas las claves ya en formato web_key)
+-- ---------------------------------------------------------------------------------------------
+
+-- El producto cumple todos los filtros de opción (O dentro de cada opción, Y entre opciones),
+-- salvo el de la opción `skip`.
+create or replace function public.shop_option_match(tags text[], opts jsonb, skip text default null)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select coalesce(bool_and(tags && array(select o.key || ':' || v from jsonb_array_elements_text(o.value) v)), true)
+  from jsonb_each(coalesce(opts, '{}'::jsonb)) o
+  where o.key is distinct from skip and jsonb_typeof(o.value) = 'array' and jsonb_array_length(o.value) > 0
+$$;
+
+create or replace function public.shop_facets(p_filters jsonb)
+returns jsonb
+language plpgsql
+stable
+security invoker
+set search_path = ''
+as $$
+declare
+  f constant jsonb := coalesce(p_filters, '{}'::jsonb);
+  v_words text[] := array(select w from regexp_split_to_table(btrim(coalesce(f ->> 'q', '')), '\s+') w where w <> '');
+  v_cat text := nullif(f ->> 'category', '');
+  v_ids uuid[] := case when jsonb_typeof(f -> 'ids') = 'array'
+                       then array(select jsonb_array_elements_text(f -> 'ids')::uuid) end;
+  v_brands text[] := case when jsonb_typeof(f -> 'brands') = 'array'
+                          then array(select jsonb_array_elements_text(f -> 'brands')) else '{}' end;
+  v_min numeric := nullif(f ->> 'price_min', '')::numeric;
+  v_max numeric := nullif(f ->> 'price_max', '')::numeric;
+  v_opts jsonb := case when jsonb_typeof(f -> 'options') = 'object' then f -> 'options' else '{}'::jsonb end;
+  v_offers boolean := coalesce((f ->> 'offers')::boolean, false);
+  v_stock boolean := coalesce((f ->> 'in_stock')::boolean, false);
+  v_result jsonb;
+begin
+  with p as (
+    select pp.id, pp.category_slug, pp.brand_key, pp.price, pp.in_stock, pp.compare_at_price, pp.option_tags_in_stock,
+           case when v_stock then pp.option_tags_in_stock else pp.option_tags end as tags,
+           (v_cat is null or pp.category_slug = v_cat) as m_cat,
+           (cardinality(v_brands) = 0 or pp.brand_key = any (v_brands)) as m_brand,
+           ((v_min is null or pp.price >= v_min) and (v_max is null or pp.price <= v_max)) as m_price,
+           (not v_offers or pp.compare_at_price is not null) as m_offers,
+           (not v_stock or pp.in_stock) as m_stock
+    from public.public_products pp
+    where (v_ids is null or pp.id = any (v_ids))
+      and not exists (select 1 from unnest(v_words) w where pp.name not ilike '%' || w || '%')
+  ),
+  -- Nombres visibles: la forma más repetida de cada clave en todo el catálogo (estable entre filtros)
+  brand_names as (
+    select public.web_key(brand) as key, mode() within group (order by btrim(brand) collate "C") as name
+    from public.public_products where brand_key is not null group by 1
+  ),
+  attr as (
+    select public.web_key(a.key) as okey, btrim(a.key) as oname, public.web_key(a.value) as vkey, btrim(a.value) as vname
+    from public.public_variants pv cross join lateral jsonb_each_text(pv.attributes) a
+    where public.web_key(a.key) <> '' and public.web_key(a.value) <> ''
+  ),
+  option_names as (select okey, mode() within group (order by oname collate "C") as name from attr group by okey),
+  value_names as (select okey, vkey, mode() within group (order by vname collate "C") as name from attr group by okey, vkey)
+  select jsonb_build_object(
+    'categories', coalesce((
+      select jsonb_agg(jsonb_build_object('slug', c.slug, 'name', c.name, 'count', x.n) order by c.sort_order, c.name)
+      from (select category_slug, count(*)::integer as n from p
+            where m_brand and m_price and m_offers and m_stock and public.shop_option_match(tags, v_opts)
+              and category_slug is not null
+            group by category_slug) x
+      join public.public_categories c on c.slug = x.category_slug
+    ), '[]'::jsonb),
+    'brands', coalesce((
+      select jsonb_agg(jsonb_build_object('value', bn.name, 'key', x.brand_key, 'count', x.n) order by x.n desc, bn.name collate "C")
+      from (select brand_key, count(*)::integer as n from p
+            where m_cat and m_price and m_offers and m_stock and public.shop_option_match(tags, v_opts)
+              and brand_key is not null
+            group by brand_key) x
+      join brand_names bn on bn.key = x.brand_key
+    ), '[]'::jsonb),
+    'options', coalesce((
+      select jsonb_agg(jsonb_build_object('name', o.name, 'key', o.okey, 'values', o.vals) order by o.name collate "C")
+      from (
+        select k.okey, coalesce(onm.name, k.okey) as name,
+               (select jsonb_agg(jsonb_build_object('value', coalesce(vn.name, v.vkey), 'key', v.vkey, 'count', v.n)
+                                 order by v.n desc, coalesce(vn.name, v.vkey) collate "C")
+                from (select split_part(t, ':', 2) as vkey, count(distinct p.id)::integer as n
+                      from p cross join lateral unnest(p.tags) t
+                      where split_part(t, ':', 1) = k.okey
+                        and m_cat and m_brand and m_price and m_offers and m_stock
+                        and public.shop_option_match(p.tags, v_opts, k.okey)
+                      group by 1) v
+                left join value_names vn on vn.okey = k.okey and vn.vkey = v.vkey) as vals
+        from (select distinct split_part(t, ':', 1) as okey from p cross join lateral unnest(p.tags) t) k
+        left join option_names onm on onm.okey = k.okey
+      ) o
+      where o.vals is not null
+    ), '[]'::jsonb),
+    'price', (
+      select case when count(*) > 0 then jsonb_build_object('min', min(price), 'max', max(price)) end
+      from p where m_cat and m_brand and m_offers and m_stock and public.shop_option_match(tags, v_opts)
+    ),
+    'offers', (
+      select count(*)::integer from p
+      where m_cat and m_brand and m_price and m_stock and public.shop_option_match(tags, v_opts) and compare_at_price is not null
+    ),
+    'in_stock', (
+      select count(*)::integer from p
+      where m_cat and m_brand and m_price and m_offers and in_stock and public.shop_option_match(option_tags_in_stock, v_opts)
+    )
+  ) into v_result;
+  return v_result;
+end;
+$$;
+
+grant execute on function public.web_key(text) to anon, authenticated;
+grant execute on function public.shop_option_match(text[], jsonb, text) to anon, authenticated;
+grant execute on function public.shop_facets(jsonb) to anon, authenticated;
+
+
+-- ===== supabase/migrations/20261121000000_tienda_con_foto_primero.sql =====
+-- ElMate · la tienda muestra primero los productos con foto.
+-- Es aditivo: no borra datos. public_products suma has_images al final (misma definición que en
+-- 20261119000000_tienda_filtros.sql, más esa columna); los permisos de la vista se conservan.
+
+create or replace view public.public_products as
+select
+  p.id, p.name, p.slug, p.description, p.images, p.badge, p.is_featured, p.option_names, p.created_at,
+  p.brand, p.unit,
+  c.name as category_name, c.slug as category_slug,
+  cheapest.variant_id,
+  cheapest.price,
+  cheapest.compare_at_price,
+  case when cheapest.compare_at_price is not null
+       then round(100 * (1 - cheapest.price / cheapest.compare_at_price))::integer end as discount_pct,
+  stats.variant_count,
+  stats.has_price_range,
+  stats.in_stock,
+  p.show_in_news,
+  p.web_order,
+  p.customization_label,
+  nullif(public.web_key(p.brand), '') as brand_key,
+  tags.option_tags,
+  tags.option_tags_in_stock,
+  cardinality(p.images) > 0 as has_images
+from public.products p
+left join public.categories c on c.id = p.category_id
+cross join lateral (
+  select pv.id as variant_id,
+         (case when lp.promo_price < pv.price then lp.promo_price else pv.price end)::numeric(12, 2) as price,
+         (case when lp.promo_price < pv.price then pv.price else pv.compare_at_price end)::numeric(12, 2) as compare_at_price
+  from public.product_variants pv
+  left join public.live_promo_prices lp on lp.variant_id = pv.id
+  where pv.product_id = p.id and pv.active and pv.price > 0
+  order by 2, pv.created_at
+  limit 1
+) cheapest
+cross join lateral (
+  select count(*)::integer as variant_count,
+         count(distinct case when lp.promo_price < pv.price then lp.promo_price else pv.price end) > 1 as has_price_range,
+         coalesce(bool_or(pv.stock > 0 or not p.track_stock), false) as in_stock
+  from public.product_variants pv
+  left join public.live_promo_prices lp on lp.variant_id = pv.id
+  where pv.product_id = p.id and pv.active and pv.price > 0
+) stats
+cross join lateral (
+  -- "opción:valor" de las variantes activas; las con stock aparte para el filtro "En stock"
+  select coalesce(array_agg(distinct t.tag order by t.tag), '{}') as option_tags,
+         coalesce(array_agg(distinct t.tag order by t.tag) filter (where t.available), '{}') as option_tags_in_stock
+  from (
+    select public.web_key(a.key) || ':' || public.web_key(a.value) as tag,
+           (pv.stock > 0 or not p.track_stock) as available
+    from public.product_variants pv
+    cross join lateral jsonb_each_text(pv.attributes) a
+    where pv.product_id = p.id and pv.active and pv.price > 0
+      and public.web_key(a.key) <> '' and public.web_key(a.value) <> ''
+  ) t
+) tags
+where p.is_visible and p.archived_at is null;
+
+
+-- ===== supabase/migrations/20261125000000_web_editable.sql =====
+-- ElMate · "Datos del local" edita también los textos de la home, el video de la portada y el logo.
+-- Es aditivo: no borra datos. El logo ya existía (store_settings.logo) y ya estaba en la vista pública.
+--   * home_texts: textos que reemplazan a los de la web, por clave ({"hero.text": "…"}). Lo que no está
+--     en el objeto usa el texto por defecto del código.
+--   * hero_video: video de la portada (URL subida al Storage). null = la animación de siempre.
+
+alter table public.store_settings
+  add column if not exists home_texts jsonb not null default '{}' check (jsonb_typeof(home_texts) = 'object'),
+  add column if not exists hero_video text check (hero_video is null or (char_length(hero_video) <= 500 and hero_video ~* '^https?://'));
+
+-- Misma vista que en 20261116000001, con las dos columnas nuevas al final. Se borra y se vuelve a crear
+-- (no "create or replace"): en alguna base la vista quedó con otro orden de columnas (con email y
+-- facebook_url en el medio) y Postgres no deja reemplazarla así. Nada depende de esta vista.
+drop view if exists public.public_store_info;
+create view public.public_store_info as
+select name, tagline, logo, phone, whatsapp_number, address, instagram_url,
+       hours_weekdays, hours_saturday, hours_sunday, instagram_posts,
+       home_texts, hero_video
+from public.store_settings;
+
+revoke all on public.public_store_info from anon, authenticated;
+grant select on public.public_store_info to anon, authenticated;
+
+
+-- ===== supabase/migrations/20261125000001_storage_videos.sql =====
+-- Videos de la web (portada). Bucket público aparte: el de fotos solo acepta imágenes de hasta 5 MB.
+-- Solo un admin puede subir, reemplazar o borrar (igual que product-images).
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('web-media', 'web-media', true, 52428800, array['video/mp4', 'video/webm'])
+on conflict (id) do nothing;
+
+create policy "web-media: admin lee" on storage.objects for select to authenticated
+  using (bucket_id = 'web-media' and public.is_admin());
+create policy "web-media: admin sube" on storage.objects for insert to authenticated
+  with check (bucket_id = 'web-media' and public.is_admin());
+create policy "web-media: admin reemplaza" on storage.objects for update to authenticated
+  using (bucket_id = 'web-media' and public.is_admin())
+  with check (bucket_id = 'web-media' and public.is_admin());
+create policy "web-media: admin borra" on storage.objects for delete to authenticated
+  using (bucket_id = 'web-media' and public.is_admin());
+
+
+-- ===== supabase/migrations/20261126000000_funciones_sin_acceso_publico.sql =====
+-- ElMate · las funciones de public dejan de ser ejecutables por PUBLIC (y por lo tanto por anon).
+-- Es aditivo: no cambia datos ni los permisos explícitos que usa la app.
+--
+-- core_schema hizo "alter default privileges in schema public revoke execute on functions from public",
+-- pero en Postgres un REVOKE por schema no saca el permiso global por defecto (EXECUTE para PUBLIC en
+-- toda función nueva): solo deshace un GRANT por schema. Por eso las funciones creadas después
+-- (save_promotion, web_key, shop_option_match, shop_facets) quedaron ejecutables por cualquiera.
+-- save_promotion valida el rol adentro (no era explotable), pero una función nueva sin esa validación lo sería.
+
+-- 1. Lo que cree desde ahora el rol que corre las migraciones arranca sin EXECUTE para PUBLIC (anon y
+--    authenticated ya no lo reciben por schema desde core_schema): hay que concederlo de forma explícita.
+alter default privileges revoke execute on functions from public;
+
+-- 2. Se saca PUBLIC de las que ya existen.
+revoke execute on all functions in schema public from public;
+
+-- 3. Lo que sí usa la web pública (anon) y el panel, explícito (ya estaba concedido así; se reafirma).
+grant execute on function
+  public.variant_label(jsonb, text[]), public.web_key(text),
+  public.shop_option_match(text[], jsonb, text), public.shop_facets(jsonb)
+  to anon, authenticated;
+grant execute on function public.save_promotion(jsonb) to authenticated;
+
+
+-- ===== supabase/migrations/20261126000001_auditoria_qa.sql =====
+-- ElMate · arreglos de la auditoría QA (noviembre 2026). Es aditivo: no cambia ni borra datos.
+--
+--  1. NaN: Postgres acepta 'NaN' en numeric (también en numeric(12, 2)) y lo ordena por encima de todo
+--     número, así que un CHECK como "total >= 0" no lo frena. Una venta con "quantity": "NaN" guardaba
+--     total NaN y dejaba en NaN el arqueo, los ingresos y la ganancia. Ahora cada RPC rechaza NaN con un
+--     mensaje claro y cada columna numérica tiene un CHECK que lo rechaza. (Infinito ya lo rechazan las
+--     columnas y variables con precisión, numeric(12, 2): "numeric field overflow".)
+--  2. Caja: la venta y el movimiento toman la caja con un bloqueo compartido y el cierre con uno
+--     exclusivo, así nada cae en una caja que se está cerrando y dos cierres no se pisan.
+--  3. save_product no deja pasar un producto de kg a unidad si el stock tiene decimales (quedaba un
+--     stock que no se puede ajustar por unidad).
+--  4. Las promos públicas solo cuentan y listan productos publicados (visibles, no archivados, variante
+--     activa y con precio), igual que public_products.
+-- Las funciones se redefinen con la misma firma: conservan dueño, permisos y validación de rol.
+
+-- ---------------------------------------------------------------------------------------------
+-- 1. Números válidos
+-- ---------------------------------------------------------------------------------------------
+-- Devuelve el número tal cual (null también) o corta con p_message si es NaN.
+create or replace function public.valid_number(p_value numeric, p_message text) returns numeric
+language plpgsql immutable set search_path = public as $$
+begin
+  if p_value = 'NaN'::numeric then
+    raise exception '%', p_message;
+  end if;
+  return p_value;
+end $$;
+
+-- Solo la usan las funciones de abajo (corren como su dueño): nadie más la ejecuta.
+revoke execute on function public.valid_number(numeric, text) from public, anon, authenticated;
+
+-- CHECK "<columna> <> 'NaN'" en cada columna numérica. Se agrega NOT VALID (no revisa lo que ya hay, así
+-- la migración no falla si alguna fila ya tiene NaN) y enseguida se intenta validar: si hay filas con
+-- NaN, queda sin validar (igual rige para filas nuevas o editadas) y avisa cuál corregir.
+do $$
+declare
+  c record;
+  v_name text;
+begin
+  for c in
+    select * from (values
+      ('cash_movements', 'amount'),
+      ('cash_sessions', 'opening_cash'), ('cash_sessions', 'expected_cash'), ('cash_sessions', 'counted_cash'),
+      ('cash_sessions', 'difference'), ('cash_sessions', 'cash_left'),
+      ('income_history', 'cash_amount'), ('income_history', 'other_amount'),
+      ('payment_methods', 'adjustment_pct'),
+      ('product_variants', 'price'), ('product_variants', 'compare_at_price'), ('product_variants', 'stock'),
+      ('product_variants', 'min_stock'),
+      ('promotion_items', 'promo_price'),
+      ('sale_item_costs', 'unit_cost'),
+      ('sale_items', 'quantity'), ('sale_items', 'unit_price'), ('sale_items', 'discount_pct'),
+      ('sale_items', 'discount_amount'), ('sale_items', 'line_total'),
+      ('sales', 'subtotal'), ('sales', 'discount_pct'), ('sales', 'discount_amount'), ('sales', 'adjustment_pct'),
+      ('sales', 'adjustment_amount'), ('sales', 'total'), ('sales', 'net_amount'), ('sales', 'vat_amount'),
+      ('stock_movements', 'quantity'), ('stock_movements', 'stock_after'),
+      ('store_settings', 'vat_rate'),
+      ('variant_costs', 'cost'), ('variant_costs', 'margin_pct')
+    ) as t(tbl, col)
+  loop
+    v_name := c.tbl || '_' || c.col || '_not_nan';
+    if not exists (select 1 from pg_constraint where conrelid = format('public.%I', c.tbl)::regclass and conname = v_name) then
+      execute format('alter table public.%I add constraint %I check (%I <> %L::numeric) not valid', c.tbl, v_name, c.col, 'NaN');
+    end if;
+    begin
+      execute format('alter table public.%I validate constraint %I', c.tbl, v_name);
+    exception when check_violation then
+      raise warning 'public.% tiene filas con NaN en %: la restricción % queda sin validar. Corregí esas filas y validala.',
+        c.tbl, c.col, v_name;
+    end;
+  end loop;
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- 2. Stock: ingresos, ajustes y recuentos sin NaN
+-- ---------------------------------------------------------------------------------------------
+create or replace function public.register_stock_in(
+  p_variant_id uuid, p_quantity numeric, p_unit_cost numeric default null, p_reason text default null
+) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  v_id bigint;
+begin
+  perform public.require_admin();
+  perform public.valid_number(p_quantity, 'Cantidad inválida');
+  perform public.valid_number(p_unit_cost, 'Costo inválido');
+  if p_quantity is null or p_quantity <= 0 then
+    raise exception 'La cantidad tiene que ser mayor a cero';
+  end if;
+  insert into public.stock_movements (variant_id, type, quantity, reason)
+  values (p_variant_id, 'ingreso', p_quantity, nullif(btrim(p_reason), ''))
+  returning id into v_id;
+
+  if p_unit_cost is not null then
+    insert into public.variant_costs (variant_id, cost) values (p_variant_id, p_unit_cost)
+    on conflict (variant_id) do update set cost = excluded.cost;
+  end if;
+  return v_id;
+end $$;
+
+create or replace function public.adjust_stock(p_variant_id uuid, p_delta numeric, p_reason text) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare
+  v_id bigint;
+begin
+  perform public.require_admin();
+  perform public.valid_number(p_delta, 'Cantidad inválida');
+  insert into public.stock_movements (variant_id, type, quantity, reason)
+  values (p_variant_id, 'ajuste', p_delta, nullif(btrim(p_reason), ''))
+  returning id into v_id;
+  return v_id;
+end $$;
+
+create or replace function public.count_stock(p_variant_id uuid, p_counted numeric, p_reason text default null)
+returns numeric
+language plpgsql security definer set search_path = public as $$
+declare
+  v_current numeric(12, 3);
+  v_delta numeric(12, 3);
+begin
+  perform public.require_admin();
+  perform public.valid_number(p_counted, 'Cantidad inválida');
+  if p_counted is null or p_counted < 0 then
+    raise exception 'El stock contado no puede ser negativo';
+  end if;
+
+  select stock into v_current from public.product_variants where id = p_variant_id for update;
+  if not found then
+    raise exception 'La variante no existe';
+  end if;
+
+  v_delta := p_counted - v_current;
+  if v_delta <> 0 then
+    insert into public.stock_movements (variant_id, type, quantity, reason)
+    values (p_variant_id, 'ajuste', v_delta,
+            'Recuento (había ' || trim_scale(v_current) || ')' || coalesce(': ' || nullif(btrim(p_reason), ''), ''));
+  end if;
+  return v_delta;
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- 3. Caja: montos sin NaN y bloqueo de la sesión
+-- ---------------------------------------------------------------------------------------------
+create or replace function public.open_cash_session(p_register_id uuid, p_opening_cash numeric) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_id uuid;
+begin
+  perform public.require_staff();
+  perform public.valid_number(p_opening_cash, 'Monto inválido');
+  if exists (select 1 from public.cash_sessions where register_id = p_register_id and status = 'abierta') then
+    raise exception 'La caja ya está abierta';
+  end if;
+  insert into public.cash_sessions (register_id, opening_cash)
+  values (p_register_id, p_opening_cash) returning id into v_id;
+  return v_id;
+end $$;
+
+-- El bloqueo compartido deja cargar varios movimientos y ventas a la vez, pero espera a un cierre en
+-- curso (y después ve la caja cerrada); el cierre espera a que terminen los que ya la tomaron.
+create or replace function public.add_cash_movement(
+  p_session_id uuid, p_type public.cash_movement_type, p_amount numeric, p_reason text
+) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_id uuid;
+begin
+  perform public.require_staff();
+  perform public.valid_number(p_amount, 'Monto inválido');
+  perform 1 from public.cash_sessions where id = p_session_id and status = 'abierta' for share;
+  if not found then
+    raise exception 'La caja no está abierta';
+  end if;
+  insert into public.cash_movements (session_id, type, amount, reason)
+  values (p_session_id, p_type, p_amount, p_reason) returning id into v_id;
+  return v_id;
+end $$;
+
+create or replace function public.close_cash_session(
+  p_session_id uuid, p_counted_cash numeric, p_cash_left numeric default 0, p_notes text default null
+) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_expected numeric(12, 2);
+begin
+  perform public.require_staff();
+  perform public.valid_number(p_counted_cash, 'Monto inválido');
+  perform public.valid_number(p_cash_left, 'Monto inválido');
+  if p_cash_left > p_counted_cash then
+    raise exception 'El efectivo que queda en caja no puede superar al contado';
+  end if;
+
+  -- Bloqueo exclusivo hasta el final: las ventas y movimientos en curso terminan antes de calcular el
+  -- arqueo, los que lleguen después ven la caja cerrada y un segundo cierre espera y falla.
+  perform 1 from public.cash_sessions where id = p_session_id and status = 'abierta' for update;
+  if not found then
+    raise exception 'La caja no está abierta';
+  end if;
+
+  select expected_cash into v_expected from public.cash_session_summary where session_id = p_session_id;
+
+  update public.cash_sessions set
+    status = 'cerrada', expected_cash = v_expected, counted_cash = p_counted_cash,
+    difference = p_counted_cash - v_expected, cash_left = p_cash_left,
+    closed_by = auth.uid(), closed_at = now(), notes = nullif(btrim(p_notes), '')
+   where id = p_session_id and status = 'abierta';
+  if not found then
+    raise exception 'La caja no está abierta';
+  end if;
+  return p_session_id;
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- 4. Venta: igual que en 20261021000000, con cantidades y descuentos sin NaN y la caja bloqueada
+-- ---------------------------------------------------------------------------------------------
+create or replace function public.create_sale(
+  p_session_id uuid,
+  p_payment_method_id uuid,
+  p_items jsonb,
+  p_discount numeric default 0,
+  p_customer text default null,
+  p_notes text default null,
+  p_discount_is_pct boolean default false
+) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_cfg public.store_settings;
+  v_pm public.payment_methods;
+  v_sale_id uuid := gen_random_uuid();
+  v_item jsonb;
+  v_var record;
+  v_qty numeric(12, 3);
+  v_gross numeric(12, 2);
+  v_line_pct numeric(5, 2);
+  v_line_amount numeric;
+  v_line_discount numeric(12, 2);
+  v_line numeric(12, 2);
+  v_item_id uuid;
+  v_subtotal numeric(12, 2) := 0;
+  v_discount numeric(12, 2);
+  v_base numeric(12, 2);
+  v_adjustment numeric(12, 2);
+  v_total numeric(12, 2);
+  v_net numeric(12, 2);
+  v_vat numeric(12, 2);
+begin
+  perform public.require_staff();
+
+  -- Bloqueo compartido hasta el final de la venta (ver add_cash_movement)
+  perform 1 from public.cash_sessions where id = p_session_id and status = 'abierta' for share;
+  if not found then
+    raise exception 'La caja no está abierta';
+  end if;
+  if jsonb_typeof(p_items) is distinct from 'array' or jsonb_array_length(p_items) = 0 then
+    raise exception 'La venta no tiene productos';
+  end if;
+
+  select * into v_pm from public.payment_methods where id = p_payment_method_id and active;
+  if not found then
+    raise exception 'Elegí una forma de pago válida';
+  end if;
+
+  select * into v_cfg from public.store_settings where id = 1;
+
+  insert into public.sales (id, session_id, customer_name, payment_method_id, payment_method_name, payment_is_cash, notes)
+  values (v_sale_id, p_session_id, nullif(btrim(p_customer), ''), v_pm.id, v_pm.name, v_pm.is_cash, nullif(btrim(p_notes), ''));
+
+  for v_item in select e from jsonb_array_elements(p_items) e loop
+    v_qty := public.valid_number((v_item ->> 'quantity')::numeric, 'Cantidad inválida');
+    if v_qty is null or v_qty <= 0 then
+      raise exception 'Cantidad inválida';
+    end if;
+
+    select pv.id, pv.sku, pv.price, pv.active, pv.attributes,
+           pr.name as product_name, pr.option_names, pr.archived_at, pr.unit, pr.track_stock,
+           coalesce(vc.cost, 0) as cost
+      into v_var
+      from public.product_variants pv
+      join public.products pr on pr.id = pv.product_id
+      left join public.variant_costs vc on vc.variant_id = pv.id
+     where pv.id = (v_item ->> 'variant_id')::uuid;
+
+    if not found or not v_var.active or v_var.archived_at is not null then
+      raise exception 'Hay un producto que ya no está disponible';
+    end if;
+    if v_var.unit = 'unidad' and v_qty <> trunc(v_qty) then
+      raise exception 'Las cantidades de "%" son por unidad, sin decimales', v_var.product_name;
+    end if;
+
+    v_gross := round(v_var.price * v_qty, 2);
+
+    -- Descuento de la línea: en % o en monto, nunca más que la línea
+    v_line_pct := nullif(public.valid_number((v_item ->> 'discount_pct')::numeric, 'Descuento inválido'), 0);
+    v_line_amount := public.valid_number((v_item ->> 'discount_amount')::numeric, 'Descuento inválido');
+    if v_line_pct is not null and v_line_amount is not null and v_line_amount <> 0 then
+      raise exception 'Cada producto lleva un descuento en %% o en monto, no los dos';
+    end if;
+    if v_line_pct is not null then
+      if v_line_pct < 0 or v_line_pct > 100 then
+        raise exception 'El descuento de "%" tiene que estar entre 0 y 100 %%', v_var.product_name;
+      end if;
+      v_line_discount := round(v_gross * v_line_pct / 100, 2);
+    else
+      v_line_discount := coalesce(v_line_amount, 0);
+      if v_line_discount < 0 or v_line_discount > v_gross then
+        raise exception 'El descuento de "%" no puede ser negativo ni mayor al importe del producto', v_var.product_name;
+      end if;
+    end if;
+
+    v_line := v_gross - v_line_discount;
+    v_subtotal := v_subtotal + v_line;
+
+    insert into public.sale_items (sale_id, variant_id, product_name, variant_label, sku, quantity, unit_price,
+                                   discount_pct, discount_amount, line_total)
+    values (v_sale_id, v_var.id, v_var.product_name, public.variant_label(v_var.attributes, v_var.option_names),
+            v_var.sku, v_qty, v_var.price, v_line_pct, v_line_discount, v_line)
+    returning id into v_item_id;
+
+    insert into public.sale_item_costs (sale_item_id, unit_cost) values (v_item_id, v_var.cost);
+
+    -- Los productos sin control de stock (grabados) se venden sin mover inventario
+    if v_var.track_stock then
+      insert into public.stock_movements (variant_id, type, quantity, sale_id)
+      values (v_var.id, 'venta', -v_qty, v_sale_id);
+    end if;
+  end loop;
+
+  -- Descuento general, sobre el subtotal ya descontado por línea
+  perform public.valid_number(p_discount, 'Descuento inválido');
+  if p_discount is null or p_discount < 0 then
+    raise exception 'El descuento no puede ser negativo';
+  end if;
+  if p_discount_is_pct then
+    if p_discount > 100 then
+      raise exception 'El descuento tiene que estar entre 0 y 100 %%';
+    end if;
+    v_discount := round(v_subtotal * p_discount / 100, 2);
+  else
+    if p_discount > v_subtotal then
+      raise exception 'El descuento no puede ser negativo ni mayor al subtotal';
+    end if;
+    v_discount := p_discount;
+  end if;
+
+  v_base := v_subtotal - v_discount;
+  v_adjustment := round(v_base * v_pm.adjustment_pct / 100, 2);
+  v_total := v_base + v_adjustment;
+
+  if v_cfg.show_vat then
+    v_net := round(v_total / (1 + v_cfg.vat_rate / 100), 2);
+    v_vat := v_total - v_net;
+  else
+    v_net := v_total;
+    v_vat := 0;
+  end if;
+
+  update public.sales set
+    subtotal = v_subtotal, discount_amount = v_discount,
+    discount_pct = case when p_discount_is_pct and p_discount > 0 then p_discount end,
+    adjustment_pct = v_pm.adjustment_pct, adjustment_amount = v_adjustment,
+    total = v_total, net_amount = v_net, vat_amount = v_vat
+   where id = v_sale_id;
+
+  return v_sale_id;
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- 5. save_product(): igual que en 20261113000000, con precios, costos y stock sin NaN y sin pasar de
+--    kg a unidad con stock con decimales (por unidad no se puede ajustar una fracción)
+-- ---------------------------------------------------------------------------------------------
+create or replace function public.save_product(p jsonb) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_id uuid := nullif(p ->> 'id', '')::uuid;
+  v_unit text := coalesce(nullif(p ->> 'unit', ''), 'unidad');
+  v jsonb;
+  v_variant_id uuid;
+  v_is_new boolean;
+  v_keep uuid[] := '{}';
+  v_initial numeric(12, 3);
+begin
+  perform public.require_admin();
+
+  if jsonb_typeof(p -> 'variants') is distinct from 'array' or jsonb_array_length(p -> 'variants') = 0 then
+    raise exception 'El producto necesita al menos una variante';
+  end if;
+
+  if v_id is null then
+    insert into public.products (name, slug, description, category_id, supplier_id, brand, unit, track_stock,
+                                 option_names, images, is_visible, badge, is_featured, show_in_news, web_order, customization_label)
+    values (
+      p ->> 'name', p ->> 'slug', coalesce(p ->> 'description', ''),
+      nullif(p ->> 'category_id', '')::uuid, nullif(p ->> 'supplier_id', '')::uuid,
+      nullif(btrim(p ->> 'brand'), ''), v_unit,
+      coalesce((p ->> 'track_stock')::boolean, true),
+      array(select jsonb_array_elements_text(p -> 'option_names')),
+      array(select jsonb_array_elements_text(p -> 'images')),
+      coalesce((p ->> 'is_visible')::boolean, true), nullif(p ->> 'badge', ''),
+      coalesce((p ->> 'is_featured')::boolean, false), coalesce((p ->> 'show_in_news')::boolean, true),
+      nullif(p ->> 'web_order', '')::integer, nullif(btrim(p ->> 'customization_label'), '')
+    ) returning id into v_id;
+  else
+    if v_unit = 'unidad' and exists (
+      select 1 from public.product_variants where product_id = v_id and stock <> trunc(stock)
+    ) then
+      raise exception 'No se puede pasar a unidades: el stock tiene decimales. Ajustalo primero.';
+    end if;
+
+    update public.products set
+      name = p ->> 'name', slug = p ->> 'slug', description = coalesce(p ->> 'description', ''),
+      category_id = nullif(p ->> 'category_id', '')::uuid, supplier_id = nullif(p ->> 'supplier_id', '')::uuid,
+      brand = nullif(btrim(p ->> 'brand'), ''), unit = v_unit,
+      track_stock = coalesce((p ->> 'track_stock')::boolean, true),
+      option_names = array(select jsonb_array_elements_text(p -> 'option_names')),
+      images = array(select jsonb_array_elements_text(p -> 'images')),
+      is_visible = coalesce((p ->> 'is_visible')::boolean, true), badge = nullif(p ->> 'badge', ''),
+      is_featured = case when p ? 'is_featured' then coalesce((p ->> 'is_featured')::boolean, false) else is_featured end,
+      show_in_news = case when p ? 'show_in_news' then coalesce((p ->> 'show_in_news')::boolean, true) else show_in_news end,
+      web_order = case when p ? 'web_order' then nullif(p ->> 'web_order', '')::integer else web_order end,
+      customization_label = case when p ? 'customization_label' then nullif(btrim(p ->> 'customization_label'), '') else customization_label end,
+      archived_at = null
+     where id = v_id;
+    if not found then
+      raise exception 'El producto no existe';
+    end if;
+  end if;
+
+  for v in select e from jsonb_array_elements(p -> 'variants') e loop
+    v_variant_id := nullif(v ->> 'id', '')::uuid;
+    v_is_new := v_variant_id is null;
+
+    if v_is_new then
+      insert into public.product_variants (product_id, sku, barcode, attributes, price, compare_at_price, min_stock, image, active)
+      values (
+        v_id, upper(coalesce(nullif(btrim(v ->> 'sku'), ''), public.next_sku())),
+        nullif(btrim(v ->> 'barcode'), ''), coalesce(v -> 'attributes', '{}'::jsonb),
+        public.valid_number((v ->> 'price')::numeric, 'Precio inválido'),
+        public.valid_number((v ->> 'compare_at_price')::numeric, 'Precio anterior inválido'),
+        coalesce(public.valid_number((v ->> 'min_stock')::numeric, 'Stock mínimo inválido'), 0),
+        nullif(v ->> 'image', ''), coalesce((v ->> 'active')::boolean, true)
+      ) returning id into v_variant_id;
+
+      v_initial := coalesce(public.valid_number((v ->> 'initial_stock')::numeric, 'Stock inicial inválido'), 0);
+      if v_initial > 0 then
+        insert into public.stock_movements (variant_id, type, quantity, reason)
+        values (v_variant_id, 'ingreso', v_initial, 'Stock inicial');
+      end if;
+    else
+      update public.product_variants set
+        sku = upper(coalesce(nullif(btrim(v ->> 'sku'), ''), sku)), barcode = nullif(btrim(v ->> 'barcode'), ''),
+        attributes = coalesce(v -> 'attributes', '{}'::jsonb),
+        price = public.valid_number((v ->> 'price')::numeric, 'Precio inválido'),
+        compare_at_price = public.valid_number((v ->> 'compare_at_price')::numeric, 'Precio anterior inválido'),
+        min_stock = coalesce(public.valid_number((v ->> 'min_stock')::numeric, 'Stock mínimo inválido'), 0),
+        image = nullif(v ->> 'image', ''),
+        active = coalesce((v ->> 'active')::boolean, true)
+       where id = v_variant_id and product_id = v_id;
+      if not found then
+        raise exception 'La variante % no pertenece al producto', v_variant_id;
+      end if;
+    end if;
+
+    if v_is_new or v ? 'cost' or v ? 'margin_pct' then
+      insert into public.variant_costs (variant_id, cost, margin_pct)
+      values (v_variant_id, coalesce(public.valid_number((v ->> 'cost')::numeric, 'Costo inválido'), 0),
+              public.valid_number((v ->> 'margin_pct')::numeric, '% de ganancia inválido'))
+      on conflict (variant_id) do update set cost = excluded.cost, margin_pct = excluded.margin_pct;
+    end if;
+
+    v_keep := v_keep || v_variant_id;
+  end loop;
+
+  update public.product_variants set active = false where product_id = v_id and id <> all (v_keep) and active;
+  return v_id;
+end $$;
+
+-- ---------------------------------------------------------------------------------------------
+-- 6. Promociones: precios sin NaN y vistas públicas solo con productos publicados
+-- ---------------------------------------------------------------------------------------------
+-- Igual que en 20261118000000, con el precio promocional validado.
+create or replace function public.save_promotion(p jsonb) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_id uuid := nullif(p ->> 'id', '')::uuid;
+  v_items jsonb := coalesce(p -> 'items', '[]'::jsonb);
+begin
+  perform public.require_admin();
+  if jsonb_typeof(v_items) is distinct from 'array' then
+    raise exception 'Los productos de la promo tienen que ser una lista';
+  end if;
+
+  if v_id is null then
+    insert into public.promotions (name, slug, description, active, starts_at, ends_at, show_card, card_title, card_text, card_cta, card_image)
+    values (
+      btrim(p ->> 'name'), p ->> 'slug', coalesce(p ->> 'description', ''),
+      coalesce((p ->> 'active')::boolean, true), coalesce(nullif(p ->> 'starts_at', '')::timestamptz, now()),
+      nullif(p ->> 'ends_at', '')::timestamptz, coalesce((p ->> 'show_card')::boolean, false),
+      nullif(btrim(p ->> 'card_title'), ''), nullif(btrim(p ->> 'card_text'), ''), nullif(btrim(p ->> 'card_cta'), ''),
+      nullif(btrim(p ->> 'card_image'), '')
+    ) returning id into v_id;
+  else
+    update public.promotions set
+      name = btrim(p ->> 'name'), slug = p ->> 'slug', description = coalesce(p ->> 'description', ''),
+      active = coalesce((p ->> 'active')::boolean, true),
+      starts_at = coalesce(nullif(p ->> 'starts_at', '')::timestamptz, starts_at),
+      ends_at = nullif(p ->> 'ends_at', '')::timestamptz,
+      show_card = coalesce((p ->> 'show_card')::boolean, false),
+      card_title = nullif(btrim(p ->> 'card_title'), ''), card_text = nullif(btrim(p ->> 'card_text'), ''),
+      card_cta = nullif(btrim(p ->> 'card_cta'), ''),
+      card_image = nullif(btrim(p ->> 'card_image'), '')
+     where id = v_id;
+    if not found then
+      raise exception 'La promoción no existe';
+    end if;
+    delete from public.promotion_items where promotion_id = v_id;
+  end if;
+
+  insert into public.promotion_items (promotion_id, variant_id, promo_price)
+  select v_id, (e ->> 'variant_id')::uuid, public.valid_number((e ->> 'promo_price')::numeric, 'Precio de promoción inválido')
+  from jsonb_array_elements(v_items) e;
+
+  return v_id;
+end $$;
+
+-- Mismas columnas y orden que antes. Se borran y se vuelven a crear (no "create or replace") por si en
+-- alguna base quedaron con otro orden de columnas (como pasó con public_store_info). Nada depende de ellas.
+drop view if exists public.public_promotion_products;
+drop view if exists public.public_promotions;
+
+create view public.public_promotions as
+select lp.id, lp.name, lp.slug, lp.description, lp.show_card, lp.card_title, lp.card_text, lp.card_cta, lp.starts_at, lp.ends_at,
+       (select count(distinct pv.product_id)::integer
+          from public.promotion_items pi
+          join public.product_variants pv on pv.id = pi.variant_id
+          join public.products p on p.id = pv.product_id
+         where pi.promotion_id = lp.id
+           and pv.active and pv.price > 0 and p.is_visible and p.archived_at is null) as product_count,
+       lp.card_image
+from public.live_promotions lp;
+
+create view public.public_promotion_products as
+select distinct lp.slug as promotion_slug, pv.product_id
+from public.live_promotions lp
+join public.promotion_items pi on pi.promotion_id = lp.id
+join public.product_variants pv on pv.id = pi.variant_id
+join public.products p on p.id = pv.product_id
+where pv.active and pv.price > 0 and p.is_visible and p.archived_at is null;
+
+revoke all on public.public_promotions, public.public_promotion_products from anon, authenticated;
+grant select on public.public_promotions, public.public_promotion_products to anon, authenticated;
+
+
