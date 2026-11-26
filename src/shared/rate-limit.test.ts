@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { ipFrom, rateLimit, resetRateLimits } from "./rate-limit";
+import { checkLogin, ipFrom, rateLimit, recordLoginFailure, recordLoginSuccess, resetRateLimits } from "./rate-limit";
 
 beforeEach(resetRateLimits);
 
@@ -21,6 +21,58 @@ describe("rateLimit", () => {
     rateLimit("a", 1, 60_000, 1000);
     expect(rateLimit("a", 1, 60_000, 1000).ok).toBe(false);
     expect(rateLimit("a", 1, 60_000, 61_001).ok).toBe(true);
+  });
+
+  it("llenar el mapa con claves nuevas no borra los bloqueos recientes", () => {
+    for (let i = 0; i < 5; i++) rateLimit("victima", 3, 60_000, 1000);
+    expect(rateLimit("victima", 3, 60_000, 1000).ok).toBe(false);
+    // Las claves basura llegan después: se descartan las más viejas de ellas, no todo el mapa
+    for (let i = 0; i < 20_000; i++) rateLimit(`basura-${i}`, 3, 60_000, 2000);
+    expect(rateLimit("victima", 3, 60_000, 2000).ok).toBe(false);
+  });
+});
+
+describe("login", () => {
+  const ok = (email: string, ip: string, now = 1000) => checkLogin(email, ip, now).ok;
+  const fail = (email: string, ip: string, times: number, now = 1000) => {
+    for (let i = 0; i < times; i++) recordLoginFailure(email, ip, now);
+  };
+
+  it("bloquea la cuenta desde la IP que acumula 8 fallos", () => {
+    fail("admin@x.com", "1.1.1.1", 7);
+    expect(ok("admin@x.com", "1.1.1.1")).toBe(true);
+    fail("admin@x.com", "1.1.1.1", 1);
+    expect(ok("ADMIN@x.com", "1.1.1.1")).toBe(false);
+  });
+
+  it("los fallos de otro no bloquean a quien entra desde otra IP", () => {
+    fail("admin@x.com", "6.6.6.6", 20);
+    expect(ok("admin@x.com", "6.6.6.6")).toBe(false);
+    expect(ok("admin@x.com", "2.2.2.2")).toBe(true);
+  });
+
+  it("solo cuentan los fallos: entrar bien varias veces no bloquea la cuenta", () => {
+    for (let i = 0; i < 12; i++) {
+      expect(ok("admin@x.com", "1.1.1.1")).toBe(true);
+      recordLoginSuccess("admin@x.com", "1.1.1.1");
+    }
+  });
+
+  it("entrar bien borra los fallos previos de esa IP", () => {
+    fail("admin@x.com", "1.1.1.1", 7);
+    recordLoginSuccess("admin@x.com", "1.1.1.1");
+    fail("admin@x.com", "1.1.1.1", 7);
+    expect(ok("admin@x.com", "1.1.1.1")).toBe(true);
+  });
+
+  it("un ataque repartido en muchas IPs igual frena en el tope por cuenta", () => {
+    for (let i = 0; i < 100; i++) fail("admin@x.com", `9.9.${Math.floor(i / 7)}.${i % 7}`, 1);
+    expect(ok("admin@x.com", "2.2.2.2")).toBe(false);
+  });
+
+  it("cada IP tiene un tope de intentos, aunque cambie de cuenta", () => {
+    for (let i = 0; i < 30; i++) expect(ok(`u${i}@x.com`, "3.3.3.3")).toBe(true);
+    expect(ok("otra@x.com", "3.3.3.3")).toBe(false);
   });
 });
 
