@@ -9,7 +9,7 @@ import { createSaleAction } from "@/back/admin/sales/actions";
 import { Button, buttonClass } from "@/front/shared/ui/button";
 import { Modal } from "@/front/shared/ui/modal";
 import { inputClass } from "@/front/shared/ui/field";
-import { formatMoney, formatQuantity, parseDecimal } from "@/shared/format";
+import { formatMoney, formatQuantity, parseDecimal, parseMoney } from "@/shared/format";
 import type { PaymentMethod, SellableItem } from "@/shared/types";
 import { clearPosDraft, updatePosDraft, usePosDraft, type DiscountType, type Line } from "./pos-draft";
 
@@ -19,11 +19,14 @@ import { clearPosDraft, updatePosDraft, usePosDraft, type DiscountType, type Lin
  */
 function discountOf(base: number, type: DiscountType, text: string): number | null {
   if (text.trim() === "") return 0;
-  const v = parseDecimal(text);
+  const v = discountValue(type, text);
   if (!Number.isFinite(v) || v < 0) return null;
   if (type === "pct") return v > 100 ? null : cents((base * v) / 100);
   return v > base ? null : v;
 }
+
+/** El % se escribe con coma decimal ("12,5"); el monto, en pesos como los muestra la app ("1.500"). */
+const discountValue = (type: DiscountType, text: string) => (type === "pct" ? parseDecimal(text) : parseMoney(text));
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 const normalize = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -43,7 +46,7 @@ function validQty(n: number, unit: SellableItem["unit"]) {
  */
 function cashDiscountOf(subtotal: number, method: PaymentMethod, text: string) {
   if (text.trim() === "") return { ok: true, pesos: 0, listAmount: 0 };
-  const pesos = parseDecimal(text);
+  const pesos = parseMoney(text);
   const factor = 1 + method.adjustment_pct / 100;
   const max = totalFor(subtotal, method).total;
   if (!Number.isFinite(pesos) || pesos < 0 || pesos > max || factor <= 0) return { ok: false, pesos: 0, listAmount: 0 };
@@ -203,13 +206,13 @@ export function PosScreen({
         items: parsedLines.map((l) => ({
           variantId: l.item.variant_id,
           quantity: l.qtyNumber,
-          discount: l.lineDiscount ? { type: l.discountType, value: parseDecimal(l.discount) } : null,
+          discount: l.lineDiscount ? { type: l.discountType, value: discountValue(l.discountType, l.discount) } : null,
         })),
         // Con descuento de efectivo, los dos viajan juntos como un monto (la base guarda uno solo)
         discount:
           cashDiscount.listAmount > 0
             ? { type: "amount", value: cents((discountAmount ?? 0) + cashDiscount.listAmount) }
-            : { type: discountType, value: discountAmount ? parseDecimal(discount) : 0 },
+            : { type: discountType, value: discountAmount ? discountValue(discountType, discount) : 0 },
         customer,
         // Queda anotado en la venta cuánto fue el descuento de efectivo
         notes: cashDiscount.pesos > 0

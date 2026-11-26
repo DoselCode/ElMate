@@ -9,10 +9,10 @@ import { Badge } from "@/front/shared/ui/badge";
 import { Button, buttonClass } from "@/front/shared/ui/button";
 import { Field, inputClass, inputErrorClass, TextField } from "@/front/shared/ui/field";
 import { Modal } from "@/front/shared/ui/modal";
-import { formatDateTime, formatMoney, parseDecimal } from "@/shared/format";
+import { formatDateTime, formatMoney, parseMoney } from "@/shared/format";
 import type { CashState, ClosedSessionRow } from "@/shared/types";
 
-const money = (s: string) => (s.trim() === "" ? Number.NaN : parseDecimal(s));
+const money = (s: string) => (s.trim() === "" ? Number.NaN : parseMoney(s));
 
 /** Pantalla de caja: abrir, ver el arqueo en vivo, registrar retiros/ingresos y cerrar. */
 export function CashScreen({ state, history }: { state: CashState; history: ClosedSessionRow[] }) {

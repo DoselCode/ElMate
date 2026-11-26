@@ -7,7 +7,7 @@ import { MagnifyingGlass, Plus, Trash } from "@phosphor-icons/react";
 import { deletePromotionAction, savePromotionAction, searchPromotionVariantsAction } from "@/back/admin/promotions/actions";
 import { Button, buttonClass } from "@/front/shared/ui/button";
 import { Field, inputClass, TextField } from "@/front/shared/ui/field";
-import { formatMoney } from "@/shared/format";
+import { formatMoney, parseMoney } from "@/shared/format";
 import { fieldErrors } from "@/shared/schemas/product";
 import { isoToLocal, promotionSchema, type PromotionInput } from "@/shared/schemas/promotion";
 import type { PromotionForEdit, PromotionVariantHit } from "@/shared/types";
@@ -15,7 +15,8 @@ import { BackgroundPicker } from "./background-picker";
 
 type ItemDraft = { variantId: string; productName: string; variantLabel: string; sku: string; price: number; promoPrice: string };
 
-const num = (s: string) => Number(s.replace(",", "."));
+// Precio promocional en formato argentino ("3.500" son $3.500, no $3,50). Vacío = 0, que el formulario rechaza.
+const num = (s: string) => (s.trim() === "" ? 0 : parseMoney(s));
 
 /** "Ahora" en hora argentina para el input datetime-local (se redondea a la hora). */
 function nowLocal() {
@@ -266,10 +267,7 @@ export function PromotionForm({ initial }: { initial?: PromotionForEdit }) {
                     <label htmlFor={`promo-price-${i}`} className="sr-only">Precio promocional de {item.productName}</label>
                     <input
                       id={`promo-price-${i}`}
-                      type="number"
                       inputMode="decimal"
-                      min={0}
-                      step="0.01"
                       value={item.promoPrice}
                       placeholder="Precio promo"
                       aria-invalid={Boolean(err(`items.${i}.promoPrice`))}

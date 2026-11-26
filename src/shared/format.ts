@@ -48,3 +48,14 @@ export function parseDecimal(text: string): number {
   if (!/^-?\d+(\.\d+)?$/.test(clean)) return NaN;
   return Number(clean);
 }
+
+/**
+ * Plata escrita a mano, también en el formato en que la muestra formatMoney: "1.500" → 1500, "1.500,50" → 1500.5,
+ * "$ 1.500" → 1500. Sin puntos de miles se lee como parseDecimal ("1500,5" o "1500.5" → 1500.5). NaN si no es un monto.
+ * Solo para montos: en cantidades (kg) "1.500" sigue siendo 1,5.
+ */
+export function parseMoney(text: string): number {
+  const clean = text.trim().replace(/^\$/, "").trim();
+  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(clean)) return Number(clean.replace(/\./g, "").replace(",", "."));
+  return parseDecimal(clean);
+}

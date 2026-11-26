@@ -5,7 +5,7 @@ import { adjustStockAction, registerStockInAction } from "@/back/admin/stock/act
 import { Button } from "@/front/shared/ui/button";
 import { Field, inputClass, inputErrorClass } from "@/front/shared/ui/field";
 import { Modal } from "@/front/shared/ui/modal";
-import { formatMoney, formatQuantity, parseDecimal } from "@/shared/format";
+import { formatMoney, formatQuantity, parseDecimal, parseMoney } from "@/shared/format";
 import type { StockRow } from "@/shared/types";
 
 /** "12" o "0,25" → número; "" → NaN (el esquema lo rechaza con un mensaje claro). */
@@ -73,7 +73,7 @@ function StockInForm({ row, onClose, onDone }: { row: StockRow; onClose: () => v
       const res = await registerStockInAction({
         variantId: row.variant_id,
         quantity: qty,
-        unitCost: unitCost.trim() === "" ? null : num(unitCost),
+        unitCost: unitCost.trim() === "" ? null : parseMoney(unitCost),
         reason,
       });
       if (!res.ok) {
@@ -124,10 +124,7 @@ function StockInForm({ row, onClose, onDone }: { row: StockRow; onClose: () => v
       >
         <input
           id="in-cost"
-          type="number"
           inputMode="decimal"
-          min={0}
-          step="0.01"
           value={unitCost}
           onChange={(e) => setUnitCost(e.target.value)}
           aria-invalid={Boolean(fields.unitCost)}

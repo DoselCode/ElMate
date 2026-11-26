@@ -9,7 +9,7 @@ import { archiveProductAction, saveProductAction } from "@/back/admin/stock/acti
 import { Button, buttonClass } from "@/front/shared/ui/button";
 import { Field, inputClass, TextField } from "@/front/shared/ui/field";
 import { Modal } from "@/front/shared/ui/modal";
-import { formatMoney, formatQuantity, parseDecimal, type Unit } from "@/shared/format";
+import { formatMoney, formatQuantity, parseDecimal, parseMoney, type Unit } from "@/shared/format";
 import { applyAdjustment, priceFromCost } from "@/shared/pricing";
 import { fieldErrors, productSchema, type ProductInput } from "@/shared/schemas/product";
 import type { Option, ProductForEdit, VariantForEdit } from "@/shared/types";
@@ -43,6 +43,8 @@ type VariantDraft = {
 const OPTION_SUGGESTIONS = ["Color", "Tamaño", "Material", "Talle"];
 
 const num = (s: string) => (s.trim() === "" ? Number.NaN : parseDecimal(s));
+// Costos y precios en formato argentino: "1.500" son $1.500
+const money = (s: string) => (s.trim() === "" ? Number.NaN : parseMoney(s));
 const newKey = () => newUuid();
 const omit = (obj: Record<string, string>, key: string) => Object.fromEntries(Object.entries(obj).filter(([k]) => k !== key));
 
@@ -140,7 +142,7 @@ function WebOption({
 
 /** Precio de lista calculado con costo + ganancia, o null si falta algún dato. */
 function autoPrice(v: VariantDraft, cashAdjustmentPct: number) {
-  return v.manualPrice ? null : priceFromCost(num(v.cost), num(v.margin), cashAdjustmentPct);
+  return v.manualPrice ? null : priceFromCost(money(v.cost), num(v.margin), cashAdjustmentPct);
 }
 
 export function ProductForm({
@@ -240,9 +242,9 @@ export function ProductForm({
         sku: v.sku,
         barcode: v.barcode,
         attributes: v.attributes,
-        price: autoPrice(v, cashAdjustmentPct)?.listPrice ?? num(v.price),
-        compareAtPrice: v.compareAt.trim() === "" ? null : num(v.compareAt),
-        cost: v.cost.trim() === "" ? 0 : num(v.cost),
+        price: autoPrice(v, cashAdjustmentPct)?.listPrice ?? money(v.price),
+        compareAtPrice: v.compareAt.trim() === "" ? null : money(v.compareAt),
+        cost: v.cost.trim() === "" ? 0 : money(v.cost),
         marginPct: v.margin.trim() === "" ? null : num(v.margin),
         minStock: v.minStock.trim() === "" ? 0 : num(v.minStock),
         initialStock: v.initialStock.trim() === "" ? 0 : num(v.initialStock),
@@ -581,10 +583,7 @@ export function ProductForm({
                   <TextField
                     id={`${idp}-cost`}
                     label={unit === "kg" ? "Costo por kg" : "Costo"}
-                    type="number"
                     inputMode="decimal"
-                    min={0}
-                    step="0.01"
                     value={v.cost}
                     error={err(`${p}.cost`)}
                     onChange={(e) => patchVariant(v.key, { cost: e.target.value })}
@@ -614,10 +613,7 @@ export function ProductForm({
                   <TextField
                     id={`${idp}-compare`}
                     label="Precio anterior"
-                    type="number"
                     inputMode="decimal"
-                    min={0}
-                    step="0.01"
                     value={v.compareAt}
                     hint="Opcional: se muestra tachado como oferta"
                     error={err(`${p}.compareAtPrice`)}
@@ -740,7 +736,7 @@ function PriceField({
   onChange: (patch: Partial<VariantDraft>) => void;
 }) {
   const auto = autoPrice(draft, cashAdjustmentPct);
-  const list = auto?.listPrice ?? num(draft.price);
+  const list = auto?.listPrice ?? money(draft.price);
   const cash = Number.isFinite(list) ? (auto?.cashPrice ?? applyAdjustment(list, cashAdjustmentPct)) : null;
   const label = unit === "kg" ? "Precio de lista por kg *" : "Precio de lista *";
   const toggle =
@@ -777,10 +773,7 @@ function PriceField({
       <TextField
         id={`${idp}-price`}
         label={label}
-        type="number"
         inputMode="decimal"
-        min={0}
-        step="0.01"
         value={draft.price}
         error={error}
         hint={cash !== null && Number.isFinite(cash) ? `Efectivo: ${formatMoney(cash)}` : undefined}

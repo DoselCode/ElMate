@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyAdjustment, badgePct, discountPct, marginOf, priceFromCost } from "./pricing";
-import { formatQuantity, parseDecimal } from "./format";
+import { formatQuantity, parseDecimal, parseMoney } from "./format";
 
 describe("precios de la lista del local", () => {
   it("calcula efectivo y lista igual que el Excel", () => {
@@ -46,6 +46,33 @@ describe("cantidades", () => {
     expect(parseDecimal(" 12 ")).toBe(12);
     expect(parseDecimal("")).toBeNaN();
     expect(parseDecimal("abc")).toBeNaN();
+  });
+});
+
+describe("montos escritos a mano", () => {
+  it("lee el punto de miles como lo muestra formatMoney", () => {
+    expect(parseMoney("1.500")).toBe(1500);
+    expect(parseMoney("152.710")).toBe(152710);
+    expect(parseMoney("1.234.567")).toBe(1234567);
+    expect(parseMoney("1.500,50")).toBe(1500.5);
+    expect(parseMoney("$ 1.500")).toBe(1500);
+    expect(parseMoney("$12.500,5")).toBe(12500.5);
+  });
+
+  it("sigue aceptando montos sin separador de miles", () => {
+    expect(parseMoney("1500")).toBe(1500);
+    expect(parseMoney("1500,5")).toBe(1500.5);
+    expect(parseMoney("1500.5")).toBe(1500.5);
+    expect(parseMoney("1.50")).toBe(1.5);
+    expect(parseMoney(" 0,25 ")).toBe(0.25);
+  });
+
+  it("devuelve NaN si no es un monto", () => {
+    expect(parseMoney("")).toBeNaN();
+    expect(parseMoney("abc")).toBeNaN();
+    expect(parseMoney("1.5.0")).toBeNaN();
+    expect(parseMoney("1,500,50")).toBeNaN();
+    expect(parseMoney("NaN")).toBeNaN();
   });
 });
 
