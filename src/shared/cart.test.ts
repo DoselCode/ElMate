@@ -1,5 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { addItem, cartCount, lineKey, cartTotal, MAX_QUANTITY, remainingFor, removeItem, sanitizeCart, setQuantity } from "./cart";
+import {
+  addItem,
+  cartCount,
+  lineKey,
+  cartTotal,
+  MAX_LINES,
+  MAX_QUANTITY,
+  readVariantChecks,
+  reconcileCart,
+  remainingFor,
+  removeItem,
+  sanitizeCart,
+  setQuantity,
+  type VariantCheck,
+} from "./cart";
 import { buildOrderMessage, normalizeWhatsappNumber, whatsappLink } from "./whatsapp";
 import type { CartItem } from "./types";
 
@@ -104,5 +118,122 @@ describe("tope por stock", () => {
   it("sin control de stock el tope es el máximo del carrito, y el guardado conserva el tope", () => {
     expect(remainingFor([], "v1", null)).toBe(MAX_QUANTITY);
     expect(sanitizeCart([{ ...conStock, quantity: 8 }])).toEqual([{ ...conStock, quantity: 3 }]);
+  });
+});
+
+describe("revisión contra el catálogo", () => {
+  // Lo que el servidor dice hoy de cada variante (POST /api/carrito)
+  const mateHoy: VariantCheck = {
+    variantId: "v1",
+    available: true,
+    productId: "p1",
+    slug: "mate",
+    name: "Mate Imperial",
+    variantLabel: "Negro / Grande",
+    price: 18500,
+    image: null,
+    max: 5,
+  };
+  const termoHoy: VariantCheck = { ...mateHoy, variantId: "v2", productId: "p2", slug: "termo", name: "Termo 1L", variantLabel: "", price: 42000, max: null };
+  const checks = (...list: VariantCheck[]) => Object.fromEntries(list.map((c) => [c.variantId, c]));
+
+  it("un precio adulterado (1 o negativo) se reemplaza por el del catálogo", () => {
+    const tampered: CartItem[] = [
+      { ...mate, price: 1, quantity: 2 },
+      { ...termo, price: -5000, quantity: 1 },
+    ];
+    const r = reconcileCart(tampered, checks(mateHoy, termoHoy));
+    expect(r.items.map((i) => i.price)).toEqual([18500, 42000]);
+    expect(r.changed).toBe(true);
+    expect(r.removed).toEqual([]);
+    expect(cartTotal(r.items)).toBe(2 * 18500 + 42000);
+  });
+
+  it("una variante que no existe o ya no se vende sale del carrito", () => {
+    const items: CartItem[] = [
+      { ...mate, quantity: 1 },
+      { ...termo, variantId: "fantasma", name: "Producto fantasma", quantity: 2 },
+    ];
+    const r = reconcileCart(items, checks(mateHoy, { variantId: "fantasma", available: false }));
+    expect(r.items).toEqual([{ ...mate, quantity: 1, max: 5 }]);
+    expect(r.removed).toEqual(["Producto fantasma"]);
+    const msg = buildOrderMessage(r.items, { storeName: "El Mate" });
+    expect(msg).not.toContain("fantasma");
+    expect(msg).toMatch(/Total estimado: \$\s?18\.500/);
+  });
+
+  it("un precio no positivo del servidor tampoco se acepta: la línea sale", () => {
+    const r = reconcileCart([{ ...mate, quantity: 1 }], checks({ ...mateHoy, price: 0 }));
+    expect(r.items).toEqual([]);
+    expect(r.removed).toEqual(["Mate Imperial"]);
+  });
+
+  it("la cantidad se corta en el tope de stock del catálogo, sumando todas las líneas de la variante", () => {
+    const items: CartItem[] = [
+      { ...mate, quantity: 99, max: 999999 },
+      { ...mate, note: "Para Juan", quantity: 2 },
+    ];
+    const r = reconcileCart(items, checks(mateHoy));
+    expect(r.items).toEqual([{ ...mate, quantity: 5, max: 5 }]);
+    expect(r.changed).toBe(true);
+    expect(r.removed).toEqual(["Mate Imperial"]);
+  });
+
+  it("toma nombre, foto y tope de hoy; sin control de stock queda sin tope propio", () => {
+    const r = reconcileCart([{ ...termo, name: "Termo viejo", max: 3, quantity: 1 }], checks({ ...termoHoy, image: "/t.jpg" }));
+    expect(r.items).toEqual([{ ...termo, image: "/t.jpg", quantity: 1 }]);
+    expect(r.changed).toBe(false);
+  });
+
+  it("si nada cambió devuelve el mismo carrito, y lo que no se revisó queda como estaba", () => {
+    const items: CartItem[] = [{ ...mate, quantity: 2, max: 5 }, { ...termo, quantity: 1 }];
+    const r = reconcileCart(items, checks(mateHoy));
+    expect(r.items).toBe(items);
+    expect(r).toMatchObject({ changed: false, removed: [] });
+  });
+
+  it("lee la respuesta del servidor: lo que falta o viene mal cuenta como no disponible", () => {
+    const read = readVariantChecks({ variants: [mateHoy, { ...termoHoy, price: -1 }] }, ["v1", "v2", "v3"]);
+    expect(read).toEqual({
+      v1: mateHoy,
+      v2: { variantId: "v2", available: false },
+      v3: { variantId: "v3", available: false },
+    });
+    expect(readVariantChecks("basura", ["v1"])).toBeNull();
+  });
+
+  it("volver a agregar una variante actualiza el precio y el tope de la línea", () => {
+    let items = addItem([], { ...mate, price: 15000, max: 3 }, 2);
+    items = addItem(items, { ...mate, price: 18500, max: 4 }, 1);
+    expect(items).toEqual([{ ...mate, price: 18500, max: 4, quantity: 3 }]);
+    // Desde la tarjeta no viene tope: se conserva el que ya tenía
+    items = addItem(items, { ...mate, price: 18000 }, 5);
+    expect(items).toEqual([{ ...mate, price: 18000, max: 4, quantity: 4 }]);
+  });
+
+  it("no agrega una variante con precio no positivo", () => {
+    expect(addItem([], { ...mate, price: 0 })).toEqual([]);
+    expect(addItem([], { ...mate, price: -5000 })).toEqual([]);
+  });
+
+  it("el guardado descarta precios no positivos o inválidos y cantidades inválidas", () => {
+    const raw = [
+      { ...mate, quantity: 1 },
+      { ...mate, variantId: "a", price: 0, quantity: 1 },
+      { ...mate, variantId: "b", price: -5000, quantity: 1 },
+      { ...mate, variantId: "c", price: Number.NaN, quantity: 1 },
+      { ...mate, variantId: "d", quantity: -3 },
+      { ...mate, variantId: "e", quantity: Number.POSITIVE_INFINITY },
+      { ...mate, variantId: "f", quantity: "2" },
+    ];
+    expect(sanitizeCart(raw)).toEqual([{ ...mate, quantity: 1 }]);
+    expect(sanitizeCart([{ ...mate, quantity: 99999, max: 999999 }])).toEqual([{ ...mate, quantity: MAX_QUANTITY, max: MAX_QUANTITY }]);
+  });
+
+  it("el guardado no pasa del máximo de líneas", () => {
+    const many = Array.from({ length: MAX_LINES + 5 }, (_, n) => ({ ...mate, variantId: `v${n}`, quantity: 1 }));
+    expect(sanitizeCart(many)).toHaveLength(MAX_LINES);
+    const full = sanitizeCart(many);
+    expect(addItem(full, { ...termo, variantId: "nueva" })).toBe(full);
   });
 });

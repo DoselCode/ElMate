@@ -39,6 +39,38 @@ test.describe("Cart and WhatsApp order", () => {
     await expect(send).toHaveCount(0);
   });
 
+  test("a tampered cart in localStorage is corrected against the catalog before sending", async ({ page }) => {
+    const product = await firstInStockProduct(page);
+    await page.goto(`/producto/${product.slug}`);
+    const unitPrice = parseMoney(await page.locator("main p.font-display").first().innerText());
+    await page.getByRole("button", { name: "Agregar al carrito" }).click();
+    await expect(page.getByRole("link", { name: "Enviar pedido por WhatsApp" })).toBeVisible();
+
+    // Price 1, absurd quantity and stock cap, plus a line for a variant that does not exist.
+    await page.evaluate(() => {
+      const key = "elmate-cart-v1";
+      const items = JSON.parse(localStorage.getItem(key) ?? "[]") as Record<string, unknown>[];
+      items[0] = { ...items[0], price: 1, quantity: 99999, max: 999999 };
+      items.push({ ...items[0], variantId: "00000000-0000-4000-8000-000000000000", name: "Producto fantasma", price: 1, quantity: 2 });
+      localStorage.setItem(key, JSON.stringify(items));
+    });
+    await page.reload();
+    await page.getByRole("button", { name: /Ver carrito/ }).click();
+
+    const send = page.getByRole("link", { name: "Enviar pedido por WhatsApp" });
+    await expect(send).toBeVisible();
+    await expect(page.getByText("Actualizamos precios o stock de tu pedido.")).toBeVisible();
+    await expect(page.getByText("Producto fantasma ya no está disponible y lo sacamos de tu pedido.")).toBeVisible();
+
+    const quantity = Number(await page.getByRole("group", { name: `Cantidad de ${product.name}` }).locator("span").innerText());
+    expect(quantity).toBeGreaterThanOrEqual(1);
+    expect(quantity).toBeLessThanOrEqual(99);
+    const href = decodeURIComponent((await send.getAttribute("href")) ?? "");
+    expect(href).not.toContain("Producto fantasma");
+    expect(href).toContain(`${quantity} × ${product.name}`);
+    expect(parseMoney(href.split("Total estimado:")[1])).toBeCloseTo(unitPrice * quantity, 2);
+  });
+
   test("CU-13 out-of-stock products cannot be added", async ({ page }) => {
     await page.goto("/tienda");
     const outOfStock = page.locator("main article").filter({ hasText: "Sin stock" }).first();

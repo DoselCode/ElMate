@@ -26,6 +26,8 @@ export function AddToCartButton({ product }: { product: PublicProduct }) {
     );
   }
 
+  // La tarjeta no trae el tope por stock: el carrito revisa la variante contra el catálogo apenas se
+  // agrega y corta la cantidad en su tope (ver cart-provider), antes de dejar enviar el pedido.
   return (
     <button
       type="button"

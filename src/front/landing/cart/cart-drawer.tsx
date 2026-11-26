@@ -8,7 +8,7 @@ import { formatMoney } from "@/shared/format";
 import { lineKey, MAX_QUANTITY, remainingFor } from "@/shared/cart";
 import { buildOrderMessage, whatsappLink } from "@/shared/whatsapp";
 import { ProductThumb } from "../catalog/product-image";
-import { useCart } from "./cart-provider";
+import { useCart, type CartNotice } from "./cart-provider";
 
 /**
  * Panel lateral del carrito. El pedido no se paga acá: arma el mensaje y abre WhatsApp
@@ -27,8 +27,8 @@ export function CartDrawer({ whatsapp, storeName }: { whatsapp: string | null; s
     if (!cart.isOpen && dialog.open) dialog.close();
   }, [cart.isOpen]);
 
+  // Solo con precios y stock confirmados por el catálogo (o, si no se pudo, con lo guardado ya validado)
   const message = buildOrderMessage(cart.items, { storeName, customerName, notes });
-  const canSend = cart.items.length > 0 && whatsapp !== null;
 
   return (
     <dialog
@@ -54,6 +54,8 @@ export function CartDrawer({ whatsapp, storeName }: { whatsapp: string | null; s
             <X size={20} aria-hidden />
           </button>
         </header>
+
+        {cart.notice && <CartNoticeBox notice={cart.notice} />}
 
         {cart.items.length === 0 ? (
           <div className="cart-item flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
@@ -113,8 +115,17 @@ export function CartDrawer({ whatsapp, storeName }: { whatsapp: string | null; s
             <footer className="cart-foot space-y-3 border-t border-border bg-surface px-5 py-4">
               <div className="flex items-baseline justify-between">
                 <span className="text-sm font-semibold text-muted">Total estimado</span>
-                <span className="font-display text-2xl font-bold tabular-nums">{formatMoney(cart.total)}</span>
+                {cart.checking ? (
+                  <span className="text-sm font-semibold text-muted">Revisando precios…</span>
+                ) : (
+                  <span className="font-display text-2xl font-bold tabular-nums">{formatMoney(cart.total)}</span>
+                )}
               </div>
+              {cart.unverified && (
+                <p role="status" className="rounded-xl bg-warning-soft p-3 text-sm text-warning">
+                  No pudimos confirmar precios y stock en este momento. Te los confirmamos por WhatsApp.
+                </p>
+              )}
               <div className="grid gap-2">
                 <label htmlFor="cart-name" className="sr-only">Tu nombre (opcional)</label>
                 <input
@@ -138,7 +149,18 @@ export function CartDrawer({ whatsapp, storeName }: { whatsapp: string | null; s
                 />
               </div>
 
-              {canSend && whatsapp ? (
+              {whatsapp === null ? (
+                <p role="status" className="rounded-xl bg-warning-soft p-3 text-sm text-warning">
+                  El local todavía no cargó su WhatsApp, así que no se puede enviar el pedido. Probá más tarde.
+                </p>
+              ) : cart.checking ? (
+                <p
+                  role="status"
+                  className="flex w-full items-center justify-center gap-2 rounded-full bg-primary px-5 py-3 font-bold text-white opacity-60"
+                >
+                  <WhatsappLogo size={22} weight="fill" aria-hidden /> Revisando precios y stock…
+                </p>
+              ) : (
                 <a
                   href={whatsappLink(whatsapp, message)}
                   target="_blank"
@@ -147,10 +169,6 @@ export function CartDrawer({ whatsapp, storeName }: { whatsapp: string | null; s
                 >
                   <WhatsappLogo size={22} weight="fill" aria-hidden /> Enviar pedido por WhatsApp
                 </a>
-              ) : (
-                <p role="status" className="rounded-xl bg-warning-soft p-3 text-sm text-warning">
-                  El local todavía no cargó su WhatsApp, así que no se puede enviar el pedido. Probá más tarde.
-                </p>
               )}
               <div className="flex items-center justify-between text-xs text-muted">
                 <span>Precios y disponibilidad se confirman por WhatsApp.</span>
@@ -163,6 +181,18 @@ export function CartDrawer({ whatsapp, storeName }: { whatsapp: string | null; s
         )}
       </div>
     </dialog>
+  );
+}
+
+/** Aviso de la última revisión contra el catálogo: qué se actualizó y qué salió del pedido. */
+function CartNoticeBox({ notice }: { notice: CartNotice }) {
+  const names = [...new Set(notice.removed)];
+  return (
+    <div role="status" className="space-y-1 border-b border-border bg-warning-soft px-5 py-3 text-sm text-warning">
+      {notice.changed && <p className="font-semibold">Actualizamos precios o stock de tu pedido.</p>}
+      {names.length === 1 && <p>{names[0]} ya no está disponible y lo sacamos de tu pedido.</p>}
+      {names.length > 1 && <p>Ya no están disponibles y los sacamos de tu pedido: {names.join(", ")}.</p>}
+    </div>
   );
 }
 
