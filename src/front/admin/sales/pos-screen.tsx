@@ -10,6 +10,7 @@ import { Button, buttonClass } from "@/front/shared/ui/button";
 import { Modal } from "@/front/shared/ui/modal";
 import { inputClass } from "@/front/shared/ui/field";
 import { formatMoney, formatQuantity, parseDecimal, parseMoney } from "@/shared/format";
+import { roundCents } from "@/shared/pricing";
 import type { PaymentMethod, SellableItem } from "@/shared/types";
 import { clearPosDraft, updatePosDraft, usePosDraft, type DiscountType, type Line } from "./pos-draft";
 
@@ -28,7 +29,8 @@ function discountOf(base: number, type: DiscountType, text: string): number | nu
 /** El % se escribe con coma decimal ("12,5"); el monto, en pesos como los muestra la app ("1.500"). */
 const discountValue = (type: DiscountType, text: string) => (type === "pct" ? parseDecimal(text) : parseMoney(text));
 
-const cents = (n: number) => Math.round(n * 100) / 100;
+// Centavos como round(x, 2) de la base: si no, el total que se muestra difiere en $0,01 del que se guarda
+const cents = roundCents;
 const normalize = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 const PAGE_SIZE = 24;
 

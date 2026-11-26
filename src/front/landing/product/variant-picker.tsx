@@ -8,7 +8,7 @@ import { inputClass } from "@/front/shared/ui/field";
 import { QuantityStepper } from "../cart/cart-drawer";
 import { useCart } from "../cart/cart-provider";
 import { formatMoney } from "@/shared/format";
-import { discountPct } from "@/shared/pricing";
+import { applyAdjustment, discountPct } from "@/shared/pricing";
 import { DiscountBadge, Price } from "../catalog/price";
 import { useSelectedImage } from "./selected-image";
 
@@ -53,9 +53,10 @@ export function VariantPicker({
       if (fallback) next = fallback.attributes;
     }
     setSelected(next);
-    // La galería muestra la foto de la variante elegida (si tiene una propia)
+    // La galería muestra la foto de la variante elegida; sin foto propia, vuelve a la del producto
+    // (si no, quedaba la de la variante elegida antes)
     const picked = variants.find((v) => matches(v, next));
-    if (picked?.image) setImage(picked.image);
+    if (picked) setImage(picked.image ?? product.images[0] ?? null);
   }
 
   const shown = variant ?? initial;
@@ -195,7 +196,7 @@ function PaymentPrices({ price, methods }: { price: number; methods: PublicPayme
     <ul aria-label="Precio según la forma de pago" className="-mt-2 space-y-1 text-base">
       {[...groups].map(([pct, names]) => (
         <li key={pct} className="flex flex-wrap items-baseline gap-x-2">
-          <span className="font-bold tabular-nums">{formatMoney(Math.round(price * (1 + pct / 100) * 100) / 100)}</span>
+          <span className="font-bold tabular-nums">{formatMoney(applyAdjustment(price, pct))}</span>
           <span className="text-muted">
             {names.length > 1 ? `${names.slice(0, -1).join(", ")} o ${names[names.length - 1]}` : names[0]}
             {pct < 0 && <span className="ml-1 font-semibold text-primary">{Math.abs(pct)}% off</span>}

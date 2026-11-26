@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyAdjustment, badgePct, discountPct, marginOf, priceFromCost } from "./pricing";
+import { adjustedTotal, applyAdjustment, badgePct, discountPct, marginOf, priceFromCost, roundCents } from "./pricing";
 import { formatQuantity, parseDecimal, parseMoney } from "./format";
 
 describe("precios de la lista del local", () => {
@@ -20,7 +20,8 @@ describe("precios de la lista del local", () => {
 
   it("cada forma de pago ajusta sobre la lista", () => {
     expect(applyAdjustment(93887.5, -20)).toBe(75110);
-    expect(applyAdjustment(93887.5, -15)).toBe(79804.38);
+    // −14.083,125 se redondea a −14.083,13, como la base (antes daba 79.804,38 y la venta guardaba ,37)
+    expect(applyAdjustment(93887.5, -15)).toBe(79804.37);
     expect(applyAdjustment(93887.5, -10)).toBe(84498.75);
     expect(applyAdjustment(93887.5, 0)).toBe(93887.5);
   });
@@ -46,6 +47,25 @@ describe("cantidades", () => {
     expect(parseDecimal(" 12 ")).toBe(12);
     expect(parseDecimal("")).toBeNaN();
     expect(parseDecimal("abc")).toBeNaN();
+  });
+});
+
+describe("redondeo a centavos igual que la base", () => {
+  it("la mitad se aleja del cero, como round(x, 2) de Postgres", () => {
+    expect(roundCents(-688.125)).toBe(-688.13);
+    expect(roundCents(688.125)).toBe(688.13);
+    expect(roundCents(1.005)).toBe(1.01);
+    expect(roundCents(2.675)).toBe(2.68);
+    expect(roundCents(-0.004)).toBe(0);
+    expect(Object.is(roundCents(-0.004), -0)).toBe(false);
+  });
+
+  it("el precio por forma de pago es lista + ajuste redondeado (create_sale)", () => {
+    // Aguantadora Suave: lista $4.587,50 por Transferencia (−15 %) → la venta guarda $3.899,37
+    expect(applyAdjustment(4587.5, -15)).toBe(3899.37);
+    expect(adjustedTotal(4587.5, -15)).toEqual({ adjustment: -688.13, total: 3899.37 });
+    expect(applyAdjustment(93887.5, -20)).toBe(75110);
+    expect(applyAdjustment(1000, 0)).toBe(1000);
   });
 });
 

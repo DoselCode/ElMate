@@ -11,11 +11,27 @@
 /** Redondeo del precio en efectivo, como la lista del local. */
 export const CASH_ROUNDING = 10;
 
-const cents = (n: number) => Math.round(n * 100) / 100;
+/**
+ * Redondeo a centavos igual que round(x, 2) de Postgres: la mitad se aleja del cero (−688,125 → −688,13) y sin el
+ * ruido de los binarios (1,005 → 1,01). Math.round lleva la mitad hacia arriba (−688,125 → −688,12), así que el POS
+ * y la web mostraban un centavo distinto del que guardaba la venta.
+ */
+export function roundCents(n: number): number {
+  if (!Number.isFinite(n)) return n;
+  const micro = Math.round(Math.abs(n) * 1e6); // a millonésimas: borra el ruido binario antes de redondear
+  const c = Math.floor((micro + 5000) / 10000);
+  return (Math.sign(n) * c) / 100 || 0; // || 0: nunca −0
+}
+
+/** Ajuste de una forma de pago sobre un importe y el total resultante, igual que create_sale. */
+export function adjustedTotal(base: number, adjustmentPct: number): { adjustment: number; total: number } {
+  const adjustment = roundCents((base * adjustmentPct) / 100);
+  return { adjustment, total: roundCents(base + adjustment) };
+}
 
 /** Precio de lista con un ajuste aplicado (−20 → 20 % menos). */
 export function applyAdjustment(listPrice: number, adjustmentPct: number): number {
-  return cents(listPrice * (1 + adjustmentPct / 100));
+  return adjustedTotal(listPrice, adjustmentPct).total;
 }
 
 /**
@@ -30,7 +46,7 @@ export function priceFromCost(
 ): { cashPrice: number; listPrice: number } | null {
   if (!(cost > 0) || !(marginPct >= 0 && marginPct < 100) || !(cashAdjustmentPct > -100)) return null;
   const cashPrice = Math.round(cost / (1 - marginPct / 100) / CASH_ROUNDING) * CASH_ROUNDING;
-  const listPrice = cents(cashPrice / (1 + cashAdjustmentPct / 100));
+  const listPrice = roundCents(cashPrice / (1 + cashAdjustmentPct / 100));
   return { cashPrice, listPrice };
 }
 
