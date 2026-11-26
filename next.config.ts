@@ -48,14 +48,20 @@ const nextConfig: NextConfig = {
   },
   images: {
     // http y https: las fotos subidas antes de pasar Supabase a https quedaron guardadas con http://
+    // Solo el bucket de fotos (web-media guarda videos de hasta 50 MB) y sin query string: con "?n=1", "?n=2"…
+    // cada pedido sería una imagen nueva para optimizar y guardar en disco.
     remotePatterns: supabaseUrl
       ? (["https", "http"] as const).map((protocol) => ({
           protocol,
           hostname: supabaseUrl.hostname,
           port: supabaseUrl.port,
-          pathname: "/storage/v1/object/public/**",
+          pathname: "/storage/v1/object/public/product-images/**",
+          search: "",
         }))
       : [],
+    // Las fotos se suben de hasta 5 MB (bucket product-images): no hace falta bajar más al optimizarlas
+    maximumResponseBody: 6_000_000,
+    maximumDiskCacheSize: 500_000_000,
     // Supabase local corre en 127.0.0.1; el optimizador bloquea IPs privadas salvo en desarrollo
     dangerouslyAllowLocalIP: isDev,
   },
