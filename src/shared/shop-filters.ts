@@ -88,6 +88,16 @@ export function lastPage(total: number, pageSize: number): number {
   return Math.max(1, Math.ceil(total / pageSize));
 }
 
+/**
+ * Página a la que mandar a quien pidió `page` cuando quedó pasada del final; null si esa página existe
+ * (si la lista vino vacía fue un error de la consulta, y redirigir a la misma URL sería un bucle) o si no hay productos.
+ */
+export function pageOverflowTarget(page: number, total: number, pageSize: number): number | null {
+  if (total <= 0) return null;
+  const last = lastPage(total, pageSize);
+  return page > last ? last : null;
+}
+
 export function toggleValue(list: string[], key: string): string[] {
   return list.includes(key) ? list.filter((v) => v !== key) : [...list, key];
 }

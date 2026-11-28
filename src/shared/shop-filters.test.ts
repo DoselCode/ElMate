@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ShopFilters } from "./types";
-import { activeFilterCount, lastPage, offerableFacets, parseShopFilters, shopQuery, toggleValue } from "./shop-filters";
+import { activeFilterCount, lastPage, offerableFacets, pageOverflowTarget, parseShopFilters, shopQuery, toggleValue } from "./shop-filters";
 import { EMPTY_FACETS } from "./types";
 
 const full: ShopFilters = {
@@ -91,6 +91,20 @@ describe("lastPage", () => {
   });
   it("is 1 for an empty catalog", () => {
     expect(lastPage(0, 12)).toBe(1);
+  });
+});
+
+describe("pageOverflowTarget", () => {
+  it("sends a page past the end to the last page", () => {
+    expect(pageOverflowTarget(99, 71, 12)).toBe(6);
+    expect(pageOverflowTarget(7, 72, 12)).toBe(6);
+  });
+  it("does not redirect a page that exists (the list failed, not the page), so it never redirects to itself", () => {
+    expect(pageOverflowTarget(6, 71, 12)).toBeNull();
+    expect(pageOverflowTarget(2, 71, 12)).toBeNull();
+  });
+  it("does not redirect when there are no products", () => {
+    expect(pageOverflowTarget(3, 0, 12)).toBeNull();
   });
 });
 
