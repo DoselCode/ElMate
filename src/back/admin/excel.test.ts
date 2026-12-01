@@ -54,7 +54,7 @@ const month = (m: number, patch: Partial<IncomeMonth> = {}): IncomeMonth => ({
 
 describe("buildXlsx", () => {
   it("arma un .xlsx válido con las partes mínimas y escapa el texto", () => {
-    const files = unzip(buildXlsx(movementsSheet([movement])));
+    const files = unzip(buildXlsx(movementsSheet([movement], { filters: { q: "yerba", type: "venta" } })));
     expect(Object.keys(files).sort()).toEqual([
       "[Content_Types].xml",
       "_rels/.rels",
@@ -66,11 +66,17 @@ describe("buildXlsx", () => {
     const sheet = files["xl/worksheets/sheet1.xml"];
     expect(sheet).toContain("Yerba Ñandú");
     expect(sheet).toContain("Mate &quot;imperial&quot; &lt;cuero&gt; &amp; más");
-    expect(sheet).toContain('<autoFilter ref="A1:K2"/>');
+    // Título, subtítulo con los filtros, fila en blanco y la tabla desde la fila 4 (congelada y con filtros)
+    expect(sheet).toContain("Movimientos de stock");
+    expect(sheet).toContain("Filtros: tipo Venta, búsqueda “yerba”");
+    expect(sheet).toContain('<pane ySplit="4" topLeftCell="A5"');
+    expect(sheet).toContain('<autoFilter ref="A4:K5"/>');
+    expect(files["xl/workbook.xml"]).toContain("'Movimientos'!$4:$4");
     // 28/11/2026 12:30 hora argentina como número de serie de Excel
-    const serial = Number(sheet.match(/<c r="A2" s="2"><v>([\d.]+)<\/v>/)?.[1]);
+    const serial = Number(sheet.match(/<c r="A5" s="\d+"><v>([\d.]+)<\/v>/)?.[1]);
     expect(serial).toBeCloseTo(46354 + 12.5 / 24, 6);
-    expect(sheet).toContain('<c r="F2"><v>-0.25</v></c>');
+    expect(sheet).toMatch(/<c r="F5" s="\d+"><v>-0.25<\/v><\/c>/);
+    expect(files["xl/styles.xml"]).toContain("[Color10]+General;[Red]-General;0");
   });
 });
 
@@ -84,9 +90,17 @@ describe("incomeSheet", () => {
     });
     const sheet = incomeSheet(2026, months);
     expect(sheet.columns.map((c) => c.header).slice(7)).toEqual(["Débito", "Efectivo"]);
-    expect(sheet.rows[0].slice(0, 7)).toEqual(["Enero", 1000, 500, 1500, null, null, "Excel"]);
+    expect(sheet.rows[0].slice(0, 7)).toEqual(["Enero", 1000, 500, 1500, null, null, "Planilla"]);
     expect(sheet.rows[1]).toEqual(["Febrero", 200, 300, 500, 180, 3, "Sistema", 300, 200]);
     expect(sheet.rows[2].slice(0, 4)).toEqual(["Marzo", null, null, null]);
-    expect(sheet.footer).toEqual(["Total", 1200, 800, 2000, 180, 3, null, 300, 200]);
+    expect(sheet.footer).toEqual(["Total 2026", 1200, 800, 2000, 180, 3, null, 300, 200]);
+    expect(sheet.muted?.slice(0, 3)).toEqual([false, false, true]);
+
+    // Las formas de pago van agrupadas bajo un encabezado de dos filas
+    const xml = unzip(buildXlsx(sheet))["xl/worksheets/sheet1.xml"];
+    expect(xml).toContain('<mergeCell ref="H4:I4"/>');
+    expect(xml).toContain('<mergeCell ref="A4:A5"/>');
+    expect(xml).toContain('<pane ySplit="5" topLeftCell="A6"');
+    expect(xml).toContain('<autoFilter ref="A5:I17"/>');
   });
 });

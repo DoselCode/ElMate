@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { MicrosoftExcelLogo } from "@phosphor-icons/react/dist/ssr";
+import { CaretLeft, CaretRight, MicrosoftExcelLogo } from "@phosphor-icons/react/dist/ssr";
 import { Badge } from "@/front/shared/ui/badge";
 import { buttonClass } from "@/front/shared/ui/button";
 import { formatMoney } from "@/shared/format";
+import { INCOME_MAX_YEAR, INCOME_MIN_YEAR } from "@/shared/query";
 import type { IncomeMonth } from "@/shared/types";
 
 const monthName = new Intl.DateTimeFormat("es-AR", { month: "long", timeZone: "UTC" });
@@ -32,20 +33,25 @@ export function IncomeScreen({ year, years, months, currentMonth }: { year: numb
           <a href={`/admin/ingresos/excel?year=${year}`} download className={buttonClass("secondary")}>
             <MicrosoftExcelLogo size={18} weight="bold" aria-hidden /> Exportar a Excel
           </a>
-          {years.length > 1 && (
-            <nav aria-label="Año" className="flex gap-1 rounded-full bg-surface p-1 shadow-sm">
-              {years.map((y) => (
-                <Link
-                  key={y}
-                  href={`/admin/ingresos?year=${y}`}
-                  aria-current={y === year ? "page" : undefined}
-                  className={`rounded-full px-4 py-1.5 text-sm font-semibold ${y === year ? "bg-primary text-white" : "text-muted hover:text-foreground"}`}
-                >
-                  {y}
-                </Link>
-              ))}
-            </nav>
-          )}
+          {/* Años con datos, el actual y el siguiente; con las flechas se llega a cualquier otro */}
+          <nav aria-label="Año" className="flex items-center gap-1 rounded-full bg-surface p-1 shadow-sm">
+            <YearArrow year={year - 1} disabled={year <= INCOME_MIN_YEAR} label="Año anterior">
+              <CaretLeft size={16} weight="bold" aria-hidden />
+            </YearArrow>
+            {years.map((y) => (
+              <Link
+                key={y}
+                href={`/admin/ingresos?year=${y}`}
+                aria-current={y === year ? "page" : undefined}
+                className={`rounded-full px-4 py-1.5 text-sm font-semibold ${y === year ? "bg-primary text-white" : "text-muted hover:text-foreground"}`}
+              >
+                {y}
+              </Link>
+            ))}
+            <YearArrow year={year + 1} disabled={year >= INCOME_MAX_YEAR} label="Año siguiente">
+              <CaretRight size={16} weight="bold" aria-hidden />
+            </YearArrow>
+          </nav>
         </div>
       </header>
 
@@ -130,6 +136,16 @@ export function IncomeScreen({ year, years, months, currentMonth }: { year: numb
         </span>
       </div>
     </div>
+  );
+}
+
+function YearArrow({ year, disabled, label, children }: { year: number; disabled: boolean; label: string; children: React.ReactNode }) {
+  const className = "grid size-8 place-items-center rounded-full";
+  if (disabled) return <span aria-hidden className={`${className} text-muted opacity-40`}>{children}</span>;
+  return (
+    <Link href={`/admin/ingresos?year=${year}`} aria-label={`${label} (${year})`} className={`${className} text-muted hover:bg-primary-soft hover:text-foreground`}>
+      {children}
+    </Link>
   );
 }
 

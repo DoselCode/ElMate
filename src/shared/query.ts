@@ -3,6 +3,9 @@
 export type SearchParams = Record<string, string | string[] | undefined>;
 
 export const PAGE_SIZE = 25;
+/** Años que se pueden pedir en Ingresos (?year=). */
+export const INCOME_MIN_YEAR = 2000;
+export const INCOME_MAX_YEAR = 2100;
 /** El historial de ventas se pagina de a 10 para que se vea siempre el paginador. */
 export const SALES_PAGE_SIZE = 10;
 
