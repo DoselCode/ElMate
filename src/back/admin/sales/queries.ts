@@ -1,7 +1,7 @@
 import "server-only";
 import { guarded } from "@/back/admin/auth/guarded";
 import { requireAdmin, requireStaff } from "@/back/admin/auth/session";
-import { SALES_PAGE_SIZE, pageParam, param, type SearchParams } from "@/shared/query";
+import { INCOME_MAX_YEAR, INCOME_MIN_YEAR, SALES_PAGE_SIZE, pageParam, param, type SearchParams } from "@/shared/query";
 import type {
   CashMethodTotal,
   CashMovementRow,
@@ -237,23 +237,31 @@ function unitOf(embedded: unknown): Unit {
 
 // ---- Ingresos (solo admin) -----------------------------------------------------------------
 
-/** Ingresos de un año, mes por mes: ventas del sistema + totales importados del Excel. */
 /** Año pedido en ?year= (2000–2100), o el año actual. */
 export function incomeYearParam(sp: SearchParams, today = todayAR()): number {
   const requested = Number.parseInt(param(sp, "year"), 10);
-  return Number.isFinite(requested) && requested >= 2000 && requested <= 2100 ? requested : Number(today.slice(0, 4));
+  return Number.isFinite(requested) && requested >= INCOME_MIN_YEAR && requested <= INCOME_MAX_YEAR
+    ? requested
+    : Number(today.slice(0, 4));
 }
 
+/**
+ * Ingresos de un año, mes por mes: ventas del sistema + totales importados del Excel.
+ * `years`: los años para elegir, de menor a mayor: los que tienen datos (planilla o ventas), el actual,
+ * el siguiente y el que se está mirando.
+ */
 export async function getIncomeReport(year: number): Promise<{ months: IncomeMonth[]; years: number[] }> {
   return guarded(requireAdmin, async (supabase) => {
     const start = `${year}-01-01`;
     const end = `${year}-12-01`;
-    const [incomeRes, profitRes, historyRes, yearsRes] = await Promise.all([
+    const [incomeRes, profitRes, historyRes, historyYearsRes, salesYearsRes] = await Promise.all([
       supabase.from("income_by_month").select("month, payment_method_name, payment_is_cash, sales_count, total")
         .gte("month", start).lte("month", end),
       supabase.from("profit_by_month").select("month, cost").gte("month", start).lte("month", end),
       supabase.from("income_history").select("month, cash_amount, other_amount").gte("month", start).lte("month", end),
       supabase.from("income_history").select("month"),
+      // Una fila por mes y forma de pago: pocas, alcanza para saber qué años tienen ventas
+      supabase.from("income_by_month").select("month"),
     ]);
 
     const months: IncomeMonth[] = Array.from({ length: 12 }, (_, i) => ({
@@ -283,8 +291,9 @@ export async function getIncomeReport(year: number): Promise<{ months: IncomeMon
       m.byMethod.sort((a, b) => b.total - a.total);
     }
 
-    const years = new Set<number>([new Date().getFullYear(), year]);
-    for (const r of yearsRes.data ?? []) years.add(Number(r.month.slice(0, 4)));
-    return { months, years: [...years].sort((a, b) => b - a) };
+    const current = Number(todayAR().slice(0, 4));
+    const years = new Set<number>([current, Math.min(current + 1, INCOME_MAX_YEAR), year]);
+    for (const r of [...(historyYearsRes.data ?? []), ...(salesYearsRes.data ?? [])]) years.add(Number(r.month.slice(0, 4)));
+    return { months, years: [...years].sort((a, b) => a - b) };
   });
 }
