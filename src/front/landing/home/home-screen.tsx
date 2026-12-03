@@ -12,7 +12,7 @@ import {
   WhatsappLogo,
 } from "@phosphor-icons/react/dist/ssr";
 import type { HomeData, PublicCategory, PublicProduct, PublicPromotion, StoreInfo } from "@/shared/types";
-import { isInstagramUrl, normalizeInstagramPost } from "@/shared/instagram";
+import { isInstagramUrl, normalizeInstagramPost, type InstagramMedia } from "@/shared/instagram";
 import { badgePct } from "@/shared/pricing";
 import { DEFAULT_PROMO_BACKGROUND } from "@/shared/schemas/promotion";
 import { ProductGrid } from "../catalog/product-card";
@@ -20,6 +20,7 @@ import { makeT, type HomeT } from "@/shared/home-content";
 import { BENEFITS, HERO, INSTAGRAM_URL } from "../content";
 import { CategoryCarousel } from "./category-carousel";
 import { HeroBrew, HeroLetters } from "./hero-brew";
+import { InstagramCard } from "./instagram-card";
 import { InstagramPost } from "./instagram-post";
 import { SectionHeading, type SectionHeadingProps } from "./section-heading";
 
@@ -49,6 +50,7 @@ export function HomeScreen({
   promotions,
   store,
   promoShowcase,
+  instagramFeed = null,
 }: {
   data: HomeData;
   categories: PublicCategory[];
@@ -56,6 +58,8 @@ export function HomeScreen({
   store: StoreInfo;
   /** Productos con foto de cada promo con card (por slug), para ilustrarla. */
   promoShowcase: Record<string, PublicProduct[]>;
+  /** Últimas publicaciones por la API de Instagram; null si no está conectada (se usan los links del panel). */
+  instagramFeed?: InstagramMedia[] | null;
 }) {
   // Destacados; si todavía no hay ninguno, los más vendidos para que la sección no quede vacía
   const highlighted = data.featured.length > 0 ? data.featured : data.bestSellers;
@@ -71,7 +75,7 @@ export function HomeScreen({
       <ProductSection id="destacados" heading={heading(t, "featured")} products={highlighted.slice(0, 8)} />
       <Ritual t={t} combosHref={categoryHref(categories, "combo")} />
       <Engraving t={t} href={categoryHref(categories, "grabado")} />
-      <Instagram t={t} posts={store.instagram_posts} profileUrl={store.instagram_url && isInstagramUrl(store.instagram_url) ? store.instagram_url : INSTAGRAM_URL} />
+      <Instagram t={t} feed={instagramFeed} posts={store.instagram_posts} profileUrl={store.instagram_url && isInstagramUrl(store.instagram_url) ? store.instagram_url : INSTAGRAM_URL} />
     </>
   );
 }
@@ -196,20 +200,29 @@ function Engraving({ t, href }: { t: HomeT; href: string }) {
   );
 }
 
-/** Publicaciones de Instagram incrustadas: se cargan en el panel pegando solo el link de cada una. */
-function Instagram({ t, posts: links, profileUrl }: { t: HomeT; posts: string[]; profileUrl: string }) {
+/**
+ * Publicaciones de Instagram. Con la cuenta conectada por la API (`feed`), las últimas publicaciones con
+ * tarjetas propias; si no, las que se pegaron a mano en el panel, incrustadas con el iframe de Instagram.
+ */
+function Instagram({ t, feed, posts: links, profileUrl }: { t: HomeT; feed: InstagramMedia[] | null; posts: string[]; profileUrl: string }) {
   // Solo links que son de una publicación de Instagram: lo demás no se incrusta
   const posts = links.map(normalizeInstagramPost).filter((p): p is string => p !== null);
-  if (posts.length === 0) return null;
+  if (!feed?.length && posts.length === 0) return null;
   return (
     <section id="instagram" className={`${container} mt-24 scroll-mt-28`}>
       <SectionHeading {...heading(t, "instagram")} />
       <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {posts.slice(0, 6).map((post, i) => (
-          <li key={post} style={{ "--i": i } as React.CSSProperties} className="fx-vapor">
-            <InstagramPost post={post} title={`Publicación ${i + 1} de Instagram`} />
-          </li>
-        ))}
+        {feed?.length
+          ? feed.slice(0, 6).map((post, i) => (
+              <li key={post.id} style={{ "--i": i } as React.CSSProperties} className="fx-vapor">
+                <InstagramCard post={post} index={i} />
+              </li>
+            ))
+          : posts.slice(0, 6).map((post, i) => (
+              <li key={post} style={{ "--i": i } as React.CSSProperties} className="fx-vapor">
+                <InstagramPost post={post} title={`Publicación ${i + 1} de Instagram`} />
+              </li>
+            ))}
       </ul>
       <div className="mt-8 text-center">
         <a href={profileUrl} target="_blank" rel="noopener noreferrer" className={btnOutline}>

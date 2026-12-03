@@ -48,14 +48,20 @@ const nextConfig: NextConfig = {
   },
   images: {
     // http y https: las fotos subidas antes de pasar Supabase a https quedaron guardadas con http://
-    remotePatterns: supabaseUrl
-      ? (["https", "http"] as const).map((protocol) => ({
-          protocol,
-          hostname: supabaseUrl.hostname,
-          port: supabaseUrl.port,
-          pathname: "/storage/v1/object/public/**",
-        }))
-      : [],
+    remotePatterns: [
+      ...(supabaseUrl
+        ? (["https", "http"] as const).map((protocol) => ({
+            protocol,
+            hostname: supabaseUrl.hostname,
+            port: supabaseUrl.port,
+            pathname: "/storage/v1/object/public/**",
+          }))
+        : []),
+      // Fotos de las publicaciones de Instagram (API conectada en "Datos del local"). Pasan por el
+      // optimizador, así el navegador las pide a la propia web y no hace falta abrir la CSP a Instagram.
+      { protocol: "https" as const, hostname: "**.cdninstagram.com" },
+      { protocol: "https" as const, hostname: "**.fbcdn.net" },
+    ],
     // Supabase local corre en 127.0.0.1; el optimizador bloquea IPs privadas salvo en desarrollo
     dangerouslyAllowLocalIP: isDev,
   },

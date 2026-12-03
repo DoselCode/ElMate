@@ -47,7 +47,19 @@ const SECTIONS: { title: string; description: string; fields: { key: Key; label:
   },
 ];
 
-export function SettingsForm({ initial }: { initial: StoreSettingsInput }) {
+/**
+ * `instagram`: la tarjeta de "Instagram conectado" (va antes de los links manuales).
+ * `instagramConnected`: con la API conectada, los links pasan a ser solo el respaldo.
+ */
+export function SettingsForm({
+  initial,
+  instagram,
+  instagramConnected = false,
+}: {
+  initial: StoreSettingsInput;
+  instagram?: React.ReactNode;
+  instagramConnected?: boolean;
+}) {
   const [values, setValues] = useState(initial);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ ok: boolean; text: string }>();
@@ -125,10 +137,14 @@ export function SettingsForm({ initial }: { initial: StoreSettingsInput }) {
         </section>
       ))}
 
+      {instagram}
+
       <section className="rounded-[var(--radius-card)] bg-surface p-6 shadow-sm">
-        <h2 className="font-display text-lg font-bold">Publicaciones de Instagram</h2>
+        <h2 className="font-display text-lg font-bold">{instagramConnected ? "Publicaciones de respaldo" : "Publicaciones de Instagram"}</h2>
         <p className="mb-4 mt-0.5 text-sm text-muted">
-          Pegá el link de cada publicación o reel, uno por línea (hasta 6, la más nueva primero). La web los muestra en la home sin que cargues nada más.
+          {instagramConnected
+            ? "Instagram está conectado: la home muestra sola las últimas publicaciones. Estos links solo se usan si la conexión falla."
+            : "Pegá el link de cada publicación o reel, uno por línea (hasta 6, la más nueva primero). La web los muestra en la home sin que cargues nada más."}
         </p>
         <Field label="Links de las publicaciones" htmlFor="settings-instagramPosts" error={errors.instagramPosts} hint="Ej: https://www.instagram.com/p/AbCdEfGhIjK/">
           <textarea
