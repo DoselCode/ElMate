@@ -73,3 +73,65 @@ export function parseInstagramPosts(text: string): { urls: string[]; invalid: st
   }
   return { urls, invalid };
 }
+
+// ---- API oficial (Instagram API con inicio de sesión de Instagram) -------------------------
+
+export const INSTAGRAM_GRAPH = "https://graph.instagram.com";
+
+/** Publicación leída de la API, lista para mostrar en la home. */
+export type InstagramMedia = {
+  id: string;
+  permalink: string;
+  /** Foto (o portada del video). Es una URL firmada del CDN de Instagram que vence: se vuelve a pedir seguido. */
+  image: string;
+  caption: string;
+  kind: "image" | "video" | "carousel";
+  timestamp: string | null;
+};
+
+/** El token se renueva cuando pasó una semana desde la última vez (dura 60 días; Instagram pide al menos 24 h). */
+export const INSTAGRAM_REFRESH_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function shouldRefreshInstagramToken(refreshedAt: string | Date, now: Date = new Date()): boolean {
+  const t = new Date(refreshedAt).getTime();
+  return !Number.isFinite(t) || now.getTime() - t >= INSTAGRAM_REFRESH_AFTER_MS;
+}
+
+const isHttps = (v: unknown, host?: RegExp): v is string => {
+  if (typeof v !== "string") return false;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && (!host || host.test(u.hostname));
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Respuesta de GET /me/media → publicaciones para la home. Descarta lo que no se puede mostrar (sin foto,
+ * links raros) y devuelve hasta `limit`, en el orden de Instagram (la más nueva primero).
+ */
+export function parseInstagramMedia(json: unknown, limit = MAX_INSTAGRAM_POSTS): InstagramMedia[] {
+  const data = (json as { data?: unknown } | null)?.data;
+  if (!Array.isArray(data)) return [];
+  const out: InstagramMedia[] = [];
+  for (const raw of data) {
+    if (out.length >= limit) break;
+    if (typeof raw !== "object" || raw === null) continue;
+    const m = raw as Record<string, unknown>;
+    const type = String(m.media_type ?? "");
+    const kind = type === "VIDEO" ? "video" : type === "CAROUSEL_ALBUM" ? "carousel" : "image";
+    // Los videos traen la portada aparte (media_url es el video)
+    const image = kind === "video" ? m.thumbnail_url : m.media_url ?? m.thumbnail_url;
+    if (typeof m.id !== "string" || !isHttps(image) || !isHttps(m.permalink, /(^|\.)instagram\.com$/)) continue;
+    out.push({
+      id: m.id,
+      permalink: m.permalink,
+      image,
+      caption: typeof m.caption === "string" ? m.caption.trim() : "",
+      kind,
+      timestamp: typeof m.timestamp === "string" ? m.timestamp : null,
+    });
+  }
+  return out;
+}

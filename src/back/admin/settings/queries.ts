@@ -1,6 +1,8 @@
 import "server-only";
 import { requireAdmin, requireStaff } from "@/back/admin/auth/session";
 import { createClient } from "@/back/shared/supabase/server";
+import { createServiceClient } from "@/back/shared/supabase/service";
+import { fetchInstagramMe } from "./instagram-api";
 import type { StoreSettingsInput } from "@/shared/schemas/settings";
 import type { PaymentMethod } from "@/shared/types";
 
@@ -49,4 +51,28 @@ export async function getStoreSettings(): Promise<StoreSettingsInput> {
         ? Object.fromEntries(Object.entries(s.home_texts as Record<string, unknown>).map(([k, v]) => [k, text(v)]))
         : {},
   };
+}
+
+/** Estado de "Instagram conectado" para "Datos del local". Solo admin. */
+export type InstagramStatus =
+  /** Falta SUPABASE_SERVICE_ROLE_KEY en el servidor: no se puede conectar. */
+  | { state: "unavailable" }
+  | { state: "disconnected" }
+  /** `working`: si el token anda ahora (se prueba al abrir la pantalla). */
+  | { state: "connected"; username: string | null; expiresAt: string | null; working: boolean };
+
+export async function getInstagramStatus(): Promise<InstagramStatus> {
+  await requireAdmin();
+  const supabase = createServiceClient();
+  if (!supabase) return { state: "unavailable" };
+  const { data, error } = await supabase
+    .from("instagram_connection")
+    .select("access_token, username, expires_at")
+    .eq("id", 1)
+    .maybeSingle();
+  // Sin la tabla (migración sin aplicar) se comporta como si no se pudiera conectar
+  if (error) return { state: "unavailable" };
+  if (!data) return { state: "disconnected" };
+  const me = await fetchInstagramMe(data.access_token as string);
+  return { state: "connected", username: me?.username ?? (data.username as string | null), expiresAt: data.expires_at as string | null, working: me !== null };
 }

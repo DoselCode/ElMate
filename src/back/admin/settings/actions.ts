@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { getAdminOrNull } from "@/back/admin/auth/session";
 import { friendlyDbError } from "@/back/shared/db-errors";
 import { createClient } from "@/back/shared/supabase/server";
+import { createServiceClient } from "@/back/shared/supabase/service";
+import { fetchInstagramMe } from "./instagram-api";
 import { fieldErrors } from "@/shared/schemas/product";
 import { paymentMethodsSchema } from "@/shared/schemas/payment-methods";
 import { parseInstagramPosts } from "@/shared/instagram";
@@ -43,6 +45,51 @@ export async function saveStoreSettingsAction(input: unknown): Promise<ActionRes
   if (error) return { ok: false, error: friendlyDbError(error) };
   if (!data?.length) return { ok: false, error: "No se pudo guardar: falta la fila de configuración en la base." };
 
+  revalidatePath("/", "layout");
+  return { ok: true };
+}
+
+/**
+ * Conecta la cuenta de Instagram con el token generado en Meta for Developers. Antes de guardarlo se
+ * prueba contra Instagram: si lo rechaza, no se guarda nada.
+ */
+export async function connectInstagramAction(input: unknown): Promise<ActionResult<{ username: string | null }>> {
+  if (!(await getAdminOrNull())) return { ok: false, error: "Solo un administrador puede hacer esto." };
+  const supabase = createServiceClient();
+  if (!supabase) return { ok: false, error: "Falta configurar SUPABASE_SERVICE_ROLE_KEY en el servidor." };
+
+  // Se aceptan espacios o saltos de línea sobrantes al pegar
+  const token = typeof input === "string" ? input.replace(/\s+/g, "") : "";
+  if (token.length < 20 || token.length > 1000 || !/^[\w.|-]+$/.test(token)) {
+    return { ok: false, error: "Eso no parece un token de Instagram. Copialo completo desde Meta for Developers." };
+  }
+  const me = await fetchInstagramMe(token);
+  if (!me) return { ok: false, error: "Instagram rechazó el token: puede estar vencido o incompleto. Generá uno nuevo y probá otra vez." };
+
+  const now = new Date();
+  const { error } = await supabase.from("instagram_connection").upsert({
+    id: 1,
+    access_token: token,
+    user_id: me.userId,
+    username: me.username,
+    // El token de Meta for Developers dura 60 días; la fecha exacta llega en la primera renovación
+    expires_at: new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000).toISOString(),
+    refreshed_at: now.toISOString(),
+    connected_at: now.toISOString(),
+  });
+  if (error) return { ok: false, error: "No se pudo guardar la conexión. ¿Está aplicada la migración de Instagram en la base?" };
+
+  revalidatePath("/", "layout");
+  return { ok: true, username: me.username };
+}
+
+/** Desconecta Instagram: la home vuelve a usar los links pegados a mano. */
+export async function disconnectInstagramAction(): Promise<ActionResult> {
+  if (!(await getAdminOrNull())) return { ok: false, error: "Solo un administrador puede hacer esto." };
+  const supabase = createServiceClient();
+  if (!supabase) return { ok: false, error: "Falta configurar SUPABASE_SERVICE_ROLE_KEY en el servidor." };
+  const { error } = await supabase.from("instagram_connection").delete().eq("id", 1);
+  if (error) return { ok: false, error: "No se pudo desconectar. Probá de nuevo." };
   revalidatePath("/", "layout");
   return { ok: true };
 }

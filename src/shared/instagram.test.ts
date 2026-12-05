@@ -5,7 +5,9 @@ import {
   isInstagramEmbedMessage,
   isInstagramUrl,
   normalizeInstagramPost,
+  parseInstagramMedia,
   parseInstagramPosts,
+  shouldRefreshInstagramToken,
 } from "./instagram";
 
 describe("normalizeInstagramPost", () => {
@@ -80,5 +82,43 @@ describe("isInstagramEmbedMessage", () => {
     expect(isInstagramEmbedMessage("https://www.instagram.com", "no es json")).toBe(false);
     expect(isInstagramEmbedMessage("https://www.instagram.com", { type: "MEASURE" })).toBe(false);
     expect(isInstagramEmbedMessage("https://www.instagram.com", "null")).toBe(false);
+  });
+});
+
+describe("parseInstagramMedia", () => {
+  const api = {
+    data: [
+      { id: "1", media_type: "IMAGE", media_url: "https://scontent.cdninstagram.com/a.jpg", permalink: "https://www.instagram.com/p/AAA111/", caption: "  Mate nuevo  ", timestamp: "2026-11-30T12:00:00+0000" },
+      { id: "2", media_type: "VIDEO", media_url: "https://video.cdninstagram.com/v.mp4", thumbnail_url: "https://scontent.cdninstagram.com/t.jpg", permalink: "https://www.instagram.com/reel/BBB222/" },
+      { id: "3", media_type: "CAROUSEL_ALBUM", media_url: "https://scontent.cdninstagram.com/c.jpg", permalink: "https://www.instagram.com/p/CCC333/" },
+      // Sin foto, link de otro sitio o foto sin https: no se muestran
+      { id: "4", media_type: "VIDEO", media_url: "https://video.cdninstagram.com/v.mp4", permalink: "https://www.instagram.com/reel/DDD444/" },
+      { id: "5", media_type: "IMAGE", media_url: "https://scontent.cdninstagram.com/e.jpg", permalink: "https://evil.example/p/EEE/" },
+      { id: "6", media_type: "IMAGE", media_url: "http://scontent.cdninstagram.com/f.jpg", permalink: "https://www.instagram.com/p/FFF666/" },
+    ],
+  };
+
+  it("arma foto, texto y tipo; en los videos usa la portada", () => {
+    expect(parseInstagramMedia(api)).toEqual([
+      { id: "1", permalink: "https://www.instagram.com/p/AAA111/", image: "https://scontent.cdninstagram.com/a.jpg", caption: "Mate nuevo", kind: "image", timestamp: "2026-11-30T12:00:00+0000" },
+      { id: "2", permalink: "https://www.instagram.com/reel/BBB222/", image: "https://scontent.cdninstagram.com/t.jpg", caption: "", kind: "video", timestamp: null },
+      { id: "3", permalink: "https://www.instagram.com/p/CCC333/", image: "https://scontent.cdninstagram.com/c.jpg", caption: "", kind: "carousel", timestamp: null },
+    ]);
+  });
+
+  it("respeta el límite y tolera respuestas raras", () => {
+    expect(parseInstagramMedia(api, 1).map((m) => m.id)).toEqual(["1"]);
+    expect(parseInstagramMedia(null)).toEqual([]);
+    expect(parseInstagramMedia({ error: { message: "x" } })).toEqual([]);
+    expect(parseInstagramMedia({ data: [null, 3, "x"] })).toEqual([]);
+  });
+});
+
+describe("shouldRefreshInstagramToken", () => {
+  const now = new Date("2026-12-02T12:00:00Z");
+  it("renueva cuando pasó una semana, no antes", () => {
+    expect(shouldRefreshInstagramToken("2026-11-26T12:00:00Z", now)).toBe(false);
+    expect(shouldRefreshInstagramToken("2026-11-25T12:00:00Z", now)).toBe(true);
+    expect(shouldRefreshInstagramToken("no es fecha", now)).toBe(true);
   });
 });

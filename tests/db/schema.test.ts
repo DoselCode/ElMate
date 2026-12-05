@@ -885,3 +885,24 @@ describe("web editable desde Datos del local", () => {
     await expect(rows("update public.store_settings set home_texts = '[]' where id = 1")).rejects.toThrow();
   });
 });
+
+describe("token de Instagram", () => {
+  it("solo lo lee y escribe el servidor (service_role): ni la web pública ni el panel", async () => {
+    await rows("insert into public.instagram_connection (access_token, username) values ($1, 'elmate.cordoba')", ["IGAA" + "x".repeat(40)]);
+    for (const user of ["anon", adminId, staffId]) {
+      await expect(as(user, () => rows("select access_token from public.instagram_connection"))).rejects.toThrow(/permission denied/);
+      await expect(as(user, () => rows("update public.instagram_connection set access_token = 'robado-robado-robado-1'"))).rejects.toThrow(/permission denied/);
+    }
+    await db.exec("set role service_role");
+    try {
+      const [r] = await rows("select username from public.instagram_connection");
+      expect(r.username).toBe("elmate.cordoba");
+    } finally {
+      await db.exec("reset role");
+    }
+  });
+
+  it("hay una sola conexión", async () => {
+    await expect(rows("insert into public.instagram_connection (id, access_token) values (2, $1)", ["IGAA" + "y".repeat(40)])).rejects.toThrow();
+  });
+});
