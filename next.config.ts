@@ -42,8 +42,15 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },
-      // El panel y su API nunca se guardan en cachés compartidas ni en el historial del navegador
-      { source: "/admin/:path*", headers: [{ key: "Cache-Control", value: "no-store" }] },
+      // El panel y su API nunca se guardan en cachés compartidas ni en el historial del navegador, ni aparecen en Google
+      {
+        source: "/admin/:path*",
+        headers: [
+          { key: "Cache-Control", value: "no-store" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow" },
+        ],
+      },
+      { source: "/api/:path*", headers: [{ key: "X-Robots-Tag", value: "noindex" }] },
     ];
   },
   images: {

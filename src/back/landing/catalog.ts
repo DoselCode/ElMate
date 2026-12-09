@@ -140,6 +140,17 @@ export async function searchProducts(text: string): Promise<{ rows: SearchResult
   };
 }
 
+/** Todos los productos de la web (para el sitemap), de a tandas para no chocar con el límite de filas de Supabase. */
+export async function listAllProducts(): Promise<PublicProduct[]> {
+  const batch = 500;
+  const all: PublicProduct[] = [];
+  for (let offset = 0; ; offset += batch) {
+    const { rows, total } = await products({ sort: "destacados", limit: batch, offset });
+    all.push(...rows);
+    if (rows.length < batch || all.length >= total) return all;
+  }
+}
+
 // cache(): la metadata y la página piden el mismo producto en una visita
 export const getProductPage = cache(async (slug: string): Promise<ProductPageData | null> => {
   const product = await safe("el producto", null, () => source.productBySlug(slug));
