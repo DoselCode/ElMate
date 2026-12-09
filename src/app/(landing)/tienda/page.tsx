@@ -1,11 +1,19 @@
 import type { Metadata } from "next";
 import { getCategories, getPromotions, getShopFacets, listShopProducts, resolveShopFilters, SHOP_PAGE_SIZE } from "@/back/landing/catalog";
 import { ShopScreen } from "@/front/landing/shop/shop-screen";
+import { SITE_DESCRIPTION, shopCanonical, shopCategory } from "@/shared/seo";
 
-export const metadata: Metadata = {
-  title: "Tienda",
-  description: "Mates, termos, bombillas, yerbas y combos. Armá tu pedido y confirmalo por WhatsApp.",
-};
+export async function generateMetadata({ searchParams }: PageProps<"/tienda">): Promise<Metadata> {
+  const sp = await searchParams;
+  const category = shopCategory(sp, await getCategories());
+  return {
+    title: category ? category.name : "Tienda",
+    description: category ? `${category.name} en El Mate, Córdoba. Armá tu pedido online y confirmalo por WhatsApp.` : SITE_DESCRIPTION,
+    alternates: { canonical: shopCanonical(category) },
+    // Las búsquedas no se indexan (contenido repetido), pero se siguen sus links a productos
+    ...(sp.q ? { robots: { index: false, follow: true } } : {}),
+  };
+}
 
 export default async function ShopPage({ searchParams }: PageProps<"/tienda">) {
   const filters = await resolveShopFilters(await searchParams);
