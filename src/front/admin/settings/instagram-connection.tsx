@@ -95,10 +95,11 @@ export function InstagramConnection({ status }: { status: InstagramStatus }) {
           <ol className="mt-4 list-decimal space-y-1 pl-5 text-sm text-muted">
             <li>La cuenta de Instagram tiene que ser profesional (de empresa o de creador).</li>
             <li>
-              En Meta for Developers, en la app del local: Instagram → Configuración de la API con inicio de sesión de Instagram →
-              Generar tokens de acceso.
+              En Meta for Developers, en la app: Instagram → Configuración de la API con inicio de sesión unificado → Crear nueva
+              configuración, con vencimiento &quot;Nunca&quot;.
             </li>
-            <li>Copiá el token y pegalo acá. La web lo renueva sola, no hay que volver a cargarlo.</li>
+            <li>En &quot;Generar tokens de acceso&quot;, tocá Generar token en la fila de la cuenta del local.</li>
+            <li>Copiá el token y pegalo acá. Con vencimiento &quot;Nunca&quot; no hay que volver a cargarlo.</li>
           </ol>
           {tokenField}
         </>
@@ -110,14 +111,13 @@ export function InstagramConnection({ status }: { status: InstagramStatus }) {
             <p className="flex flex-wrap items-center gap-2 rounded-xl bg-success-soft px-4 py-3 text-sm font-semibold text-success">
               <CheckCircle size={20} weight="fill" aria-hidden />
               Conectado{status.username ? ` como @${status.username}` : ""}.
-              <span className="font-normal">
-                El token se renueva solo{status.expiresAt ? ` (vence el ${date.format(new Date(status.expiresAt))} si no se renovara)` : ""}.
-              </span>
+              {status.expiresAt && <span className="font-normal">El token vence el {date.format(new Date(status.expiresAt))}.</span>}
             </p>
           ) : (
             <p className="flex items-center gap-2 rounded-xl bg-danger-soft px-4 py-3 text-sm font-semibold text-danger">
               <Warning size={20} weight="fill" aria-hidden />
               El token dejó de funcionar{status.username ? ` (@${status.username})` : ""}. Generá uno nuevo y pegalo acá: mientras tanto, la web usa los links de abajo.
+              {status.error ? ` ${status.error}` : ""}
             </p>
           )}
           {(editing || !status.working) && tokenField}

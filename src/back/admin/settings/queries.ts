@@ -2,7 +2,7 @@ import "server-only";
 import { requireAdmin, requireStaff } from "@/back/admin/auth/session";
 import { createClient } from "@/back/shared/supabase/server";
 import { createServiceClient } from "@/back/shared/supabase/service";
-import { fetchInstagramMe } from "./instagram-api";
+import { fetchInstagramAccount } from "@/back/shared/instagram-api";
 import type { StoreSettingsInput } from "@/shared/schemas/settings";
 import type { PaymentMethod } from "@/shared/types";
 
@@ -58,8 +58,8 @@ export type InstagramStatus =
   /** Falta SUPABASE_SERVICE_ROLE_KEY en el servidor: no se puede conectar. */
   | { state: "unavailable" }
   | { state: "disconnected" }
-  /** `working`: si el token anda ahora (se prueba al abrir la pantalla). */
-  | { state: "connected"; username: string | null; expiresAt: string | null; working: boolean };
+  /** `working`: si el token anda ahora (se prueba al abrir la pantalla); si no, `error` dice por qué. */
+  | { state: "connected"; username: string | null; expiresAt: string | null; working: boolean; error: string | null };
 
 export async function getInstagramStatus(): Promise<InstagramStatus> {
   await requireAdmin();
@@ -67,12 +67,22 @@ export async function getInstagramStatus(): Promise<InstagramStatus> {
   if (!supabase) return { state: "unavailable" };
   const { data, error } = await supabase
     .from("instagram_connection")
-    .select("access_token, username, expires_at")
+    .select("access_token, user_id, username, expires_at")
     .eq("id", 1)
     .maybeSingle();
   // Sin la tabla (migración sin aplicar) se comporta como si no se pudiera conectar
   if (error) return { state: "unavailable" };
   if (!data) return { state: "disconnected" };
-  const me = await fetchInstagramMe(data.access_token as string);
-  return { state: "connected", username: me?.username ?? (data.username as string | null), expiresAt: data.expires_at as string | null, working: me !== null };
+  // Sin cuenta guardada (conexión hecha con el login viejo) la home no puede pedir publicaciones
+  if (!data.user_id) {
+    return { state: "connected", username: data.username as string | null, expiresAt: data.expires_at as string | null, working: false, error: "Falta la cuenta: volvé a conectar con un token nuevo." };
+  }
+  const check = await fetchInstagramAccount(data.access_token as string, { userId: data.user_id as string });
+  return {
+    state: "connected",
+    username: (check.ok ? check.account.username : null) ?? (data.username as string | null),
+    expiresAt: data.expires_at as string | null,
+    working: check.ok,
+    error: check.ok ? null : check.error,
+  };
 }

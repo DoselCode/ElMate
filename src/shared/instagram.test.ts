@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  INSTAGRAM_GRAPH,
   instagramEmbedSrc,
   instagramEmbedUrl,
+  instagramProfileUsername,
   isInstagramEmbedMessage,
   isInstagramUrl,
   normalizeInstagramPost,
+  parseInstagramAccounts,
   parseInstagramMedia,
   parseInstagramPosts,
-  shouldRefreshInstagramToken,
+  pickInstagramAccount,
 } from "./instagram";
 
 describe("normalizeInstagramPost", () => {
@@ -114,11 +117,60 @@ describe("parseInstagramMedia", () => {
   });
 });
 
-describe("shouldRefreshInstagramToken", () => {
-  const now = new Date("2026-12-02T12:00:00Z");
-  it("renueva cuando pasó una semana, no antes", () => {
-    expect(shouldRefreshInstagramToken("2026-11-26T12:00:00Z", now)).toBe(false);
-    expect(shouldRefreshInstagramToken("2026-11-25T12:00:00Z", now)).toBe(true);
-    expect(shouldRefreshInstagramToken("no es fecha", now)).toBe(true);
+describe("INSTAGRAM_GRAPH", () => {
+  it("usa la API de Facebook (inicio de sesión unificado), no graph.instagram.com", () => {
+    expect(new URL(INSTAGRAM_GRAPH).hostname).toBe("graph.facebook.com");
+  });
+});
+
+describe("parseInstagramAccounts", () => {
+  it("lee las cuentas asignadas al token y descarta lo que no sirve", () => {
+    const api = { data: [{ id: "17841439740892257", username: "elmate.cordoba" }, { id: 17841437944998318, username: "doselcode" }, { username: "sin-id" }, null] };
+    expect(parseInstagramAccounts(api)).toEqual([
+      { id: "17841439740892257", username: "elmate.cordoba" },
+      { id: "17841437944998318", username: "doselcode" },
+    ]);
+  });
+
+  it("respuesta rara: sin cuentas", () => {
+    expect(parseInstagramAccounts(null)).toEqual([]);
+    expect(parseInstagramAccounts({ error: { message: "x" } })).toEqual([]);
+  });
+});
+
+describe("instagramProfileUsername", () => {
+  it("saca el usuario del link del perfil", () => {
+    expect(instagramProfileUsername("https://www.instagram.com/elmate.cordoba/")).toBe("elmate.cordoba");
+    expect(instagramProfileUsername("https://instagram.com/ElMate.Cordoba?igsh=1")).toBe("elmate.cordoba");
+  });
+
+  it("links que no son de un perfil: null", () => {
+    expect(instagramProfileUsername("https://www.instagram.com/p/Aaaaa11111/")).toBeNull();
+    expect(instagramProfileUsername("https://evil.com/elmate.cordoba")).toBeNull();
+    expect(instagramProfileUsername("")).toBeNull();
+  });
+});
+
+describe("pickInstagramAccount", () => {
+  const elmate = { id: "1", username: "elmate.cordoba" };
+  const dosel = { id: "2", username: "doselcode" };
+
+  it("una sola cuenta: esa", () => {
+    expect(pickInstagramAccount([elmate], null)).toEqual({ ok: true, account: elmate });
+  });
+
+  it("varias cuentas: la del link de \"Datos del local\"", () => {
+    expect(pickInstagramAccount([dosel, elmate], "elmate.cordoba")).toEqual({ ok: true, account: elmate });
+  });
+
+  it("varias cuentas y ninguna coincide: rechaza y nombra las cuentas", () => {
+    const r = pickInstagramAccount([dosel, elmate], "otra.cuenta");
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain("@doselcode, @elmate.cordoba");
+    expect(pickInstagramAccount([dosel, elmate], null).ok).toBe(false);
+  });
+
+  it("sin cuentas: rechaza", () => {
+    expect(pickInstagramAccount([], "elmate.cordoba").ok).toBe(false);
   });
 });

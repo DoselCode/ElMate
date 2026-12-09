@@ -74,9 +74,59 @@ export function parseInstagramPosts(text: string): { urls: string[]; invalid: st
   return { urls, invalid };
 }
 
-// ---- API oficial (Instagram API con inicio de sesión de Instagram) -------------------------
+// ---- API oficial (Instagram API con inicio de sesión unificado) ------------------------------
+// Las apps nuevas de Meta solo ofrecen el inicio de sesión unificado: el token es de un "usuario del sistema"
+// del portafolio, se usa contra graph.facebook.com y su vencimiento se elige al crear la configuración
+// (se recomienda "Nunca"). Con ese token /me es el usuario del sistema, no la cuenta de Instagram.
 
-export const INSTAGRAM_GRAPH = "https://graph.instagram.com";
+export const INSTAGRAM_GRAPH = "https://graph.facebook.com/v27.0";
+
+/** Cuenta de Instagram a la que da acceso el token. */
+export type InstagramAccount = { id: string; username: string | null };
+
+/** Respuesta de GET /me/assigned_instagram_accounts → cuentas con id. */
+export function parseInstagramAccounts(json: unknown): InstagramAccount[] {
+  const data = (json as { data?: unknown } | null)?.data;
+  if (!Array.isArray(data)) return [];
+  const out: InstagramAccount[] = [];
+  for (const raw of data) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const a = raw as Record<string, unknown>;
+    if (typeof a.id !== "string" && typeof a.id !== "number") continue;
+    out.push({ id: String(a.id), username: typeof a.username === "string" ? a.username : null });
+  }
+  return out;
+}
+
+/** Usuario del link de un perfil (https://www.instagram.com/elmate.cordoba/ → "elmate.cordoba"), o null. */
+export function instagramProfileUsername(raw: string): string | null {
+  if (!isInstagramUrl(raw)) return null;
+  const [first, ...rest] = new URL(raw.trim()).pathname.split("/").filter(Boolean);
+  if (!first || rest.length > 0 || !/^[A-Za-z0-9_.]+$/.test(first)) return null;
+  return first.toLowerCase();
+}
+
+/**
+ * Cuenta a mostrar. Si el token da acceso a varias (por ejemplo la del local y la de quien hizo la app),
+ * se usa la del link de Instagram de "Datos del local"; si ninguna coincide, no se adivina.
+ */
+export function pickInstagramAccount(
+  accounts: InstagramAccount[],
+  preferredUsername: string | null,
+): { ok: true; account: InstagramAccount } | { ok: false; error: string } {
+  if (accounts.length === 0) {
+    return { ok: false, error: "El token no tiene ninguna cuenta de Instagram asignada. En Meta, generalo desde la fila de la cuenta del local." };
+  }
+  if (accounts.length === 1) return { ok: true, account: accounts[0] };
+  const wanted = preferredUsername?.toLowerCase();
+  const match = wanted ? accounts.find((a) => a.username?.toLowerCase() === wanted) : undefined;
+  if (match) return { ok: true, account: match };
+  const names = accounts.map((a) => (a.username ? `@${a.username}` : a.id)).join(", ");
+  return {
+    ok: false,
+    error: `El token da acceso a varias cuentas (${names}) y ninguna coincide con el link de Instagram de "Datos del local". Guardá el link del perfil del local y probá de nuevo.`,
+  };
+}
 
 /** Publicación leída de la API, lista para mostrar en la home. */
 export type InstagramMedia = {
@@ -88,14 +138,6 @@ export type InstagramMedia = {
   kind: "image" | "video" | "carousel";
   timestamp: string | null;
 };
-
-/** El token se renueva cuando pasó una semana desde la última vez (dura 60 días; Instagram pide al menos 24 h). */
-export const INSTAGRAM_REFRESH_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
-
-export function shouldRefreshInstagramToken(refreshedAt: string | Date, now: Date = new Date()): boolean {
-  const t = new Date(refreshedAt).getTime();
-  return !Number.isFinite(t) || now.getTime() - t >= INSTAGRAM_REFRESH_AFTER_MS;
-}
 
 const isHttps = (v: unknown, host?: RegExp): v is string => {
   if (typeof v !== "string") return false;
