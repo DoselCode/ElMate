@@ -5,10 +5,10 @@ import { getAdminOrNull } from "@/back/admin/auth/session";
 import { friendlyDbError } from "@/back/shared/db-errors";
 import { createClient } from "@/back/shared/supabase/server";
 import { createServiceClient } from "@/back/shared/supabase/service";
-import { fetchInstagramMe } from "./instagram-api";
+import { fetchInstagramAccount } from "@/back/shared/instagram-api";
 import { fieldErrors } from "@/shared/schemas/product";
 import { paymentMethodsSchema } from "@/shared/schemas/payment-methods";
-import { parseInstagramPosts } from "@/shared/instagram";
+import { instagramProfileUsername, parseInstagramPosts } from "@/shared/instagram";
 import { storeSettingsSchema } from "@/shared/schemas/settings";
 import type { ActionResult } from "@/shared/types";
 
@@ -50,8 +50,8 @@ export async function saveStoreSettingsAction(input: unknown): Promise<ActionRes
 }
 
 /**
- * Conecta la cuenta de Instagram con el token generado en Meta for Developers. Antes de guardarlo se
- * prueba contra Instagram: si lo rechaza, no se guarda nada.
+ * Conecta la cuenta de Instagram con el token generado en Meta for Developers (inicio de sesión unificado).
+ * Antes de guardarlo se prueba contra Instagram: si lo rechaza, no se guarda nada.
  */
 export async function connectInstagramAction(input: unknown): Promise<ActionResult<{ username: string | null }>> {
   if (!(await getAdminOrNull())) return { ok: false, error: "Solo un administrador puede hacer esto." };
@@ -63,24 +63,28 @@ export async function connectInstagramAction(input: unknown): Promise<ActionResu
   if (token.length < 20 || token.length > 1000 || !/^[\w.|-]+$/.test(token)) {
     return { ok: false, error: "Eso no parece un token de Instagram. Copialo completo desde Meta for Developers." };
   }
-  const me = await fetchInstagramMe(token);
-  if (!me) return { ok: false, error: "Instagram rechazó el token: puede estar vencido o incompleto. Generá uno nuevo y probá otra vez." };
+  // Si el token da acceso a varias cuentas, se usa la del link de Instagram guardado en "Datos del local"
+  const db = await createClient();
+  const { data: settings } = await db.from("store_settings").select("instagram_url").eq("id", 1).maybeSingle();
+  const profileUrl = typeof settings?.instagram_url === "string" ? settings.instagram_url : "";
+  const check = await fetchInstagramAccount(token, { preferredUsername: instagramProfileUsername(profileUrl) });
+  if (!check.ok) return { ok: false, error: check.error };
 
   const now = new Date();
   const { error } = await supabase.from("instagram_connection").upsert({
     id: 1,
     access_token: token,
-    user_id: me.userId,
-    username: me.username,
-    // El token de Meta for Developers dura 60 días; la fecha exacta llega en la primera renovación
-    expires_at: new Date(now.getTime() + 60 * 24 * 60 * 60 * 1000).toISOString(),
+    user_id: check.account.id,
+    username: check.account.username,
+    // El vencimiento lo elige quien crea la configuración en Meta (se recomienda "Nunca"): no se conoce acá
+    expires_at: null,
     refreshed_at: now.toISOString(),
     connected_at: now.toISOString(),
   });
   if (error) return { ok: false, error: "No se pudo guardar la conexión. ¿Está aplicada la migración de Instagram en la base?" };
 
   revalidatePath("/", "layout");
-  return { ok: true, username: me.username };
+  return { ok: true, username: check.account.username };
 }
 
 /** Desconecta Instagram: la home vuelve a usar los links pegados a mano. */
