@@ -18,7 +18,7 @@ export const SITE_DESCRIPTION = "Tienda de mates, termos, bombillas, yerbas y co
 export const OPEN_GRAPH_BASE = { siteName: "El Mate", locale: "es_AR", type: "website" } as const;
 
 /** app/opengraph-image.jpg: la usan las páginas con openGraph propio que no tienen foto. */
-export const DEFAULT_SHARE_IMAGE = { url: "/opengraph-image.jpg", width: 1200, height: 630, alt: "El Mate: mates, termos, bombillas y yerbas en Córdoba" };
+export const DEFAULT_SHARE_IMAGE = { url: "/opengraph-image.jpg", width: 1200, height: 630, alt: "El Mate, almacén de yerba mate en Córdoba" };
 
 type SiteEnv = { NEXT_PUBLIC_SITE_URL?: string; VERCEL_PROJECT_PRODUCTION_URL?: string };
 
