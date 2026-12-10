@@ -159,7 +159,7 @@ function PromoCollage({ href, name, products }: { href: string; name: string; pr
           >
             <Image src={p.images[0]} alt={p.name} fill sizes="(min-width: 640px) 120px, 45vw" className="object-cover" />
             {pct ? (
-              <span className="absolute left-1.5 top-1.5 rounded-full bg-white px-2 py-0.5 text-xs font-extrabold text-primary-deep">
+              <span className="absolute left-2 top-2 rounded-full bg-sale px-3 py-1 text-lg font-extrabold leading-tight text-white shadow-md">
                 −{pct}%
               </span>
             ) : null}

@@ -10,6 +10,9 @@ import type { PriceRange, ShopFacets, ShopFilters, ShopSort } from "./types";
 export const SHOP_SORTS: ShopSort[] = ["destacados", "precio-asc", "precio-desc", "nuevos"];
 export const RESERVED_PARAMS: readonly string[] = ["q", "categoria", "orden", "ofertas", "promo", "page", "marca", "precio", "stock"];
 
+/** ?promo=todas: los productos de todas las promociones vigentes juntas (menú "Promociones"). */
+export const ALL_PROMOS = "todas";
+
 const SLUG = /^[a-z0-9-]{1,80}$/;
 const OPTION_KEY = /^[a-z0-9-]{1,40}$/;
 const MAX_VALUES = 20;

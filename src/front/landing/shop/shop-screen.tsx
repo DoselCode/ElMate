@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { EmptyState } from "@/front/shared/ui/empty-state";
 import { Pagination } from "@/front/shared/ui/pagination";
-import { activeFilterCount, shopQuery } from "@/shared/shop-filters";
+import { ALL_PROMOS, activeFilterCount, shopQuery } from "@/shared/shop-filters";
 import type { PublicCategory, PublicProduct, PublicPromotion, ShopFacets, ShopFilters } from "@/shared/types";
 import { ProductGrid } from "../catalog/product-card";
 import { ActiveFilters } from "./active-filters";
@@ -29,7 +29,8 @@ export function ShopScreen({
   pageSize: number;
 }) {
   const current = categories.find((c) => c.slug === filters.category);
-  const title = filters.promo ? (promotion?.name ?? "Promoción") : filters.offers ? "Ofertas" : (current?.name ?? "Tienda");
+  const promoName = filters.promo === ALL_PROMOS ? "Promociones" : (promotion?.name ?? null);
+  const title = filters.promo ? (promoName ?? "Promoción") : filters.offers ? "Ofertas" : (current?.name ?? "Tienda");
   // Los mismos filtros, sin la página, para los links del paginador
   const params = Object.fromEntries(new URLSearchParams(shopQuery(filters, { page: 1 })));
   const hasFilters = Boolean(filters.q) || activeFilterCount(filters) > 0;
@@ -47,7 +48,7 @@ export function ShopScreen({
         {promotion?.description && <p className="mb-4 max-w-2xl text-muted">{promotion.description}</p>}
         <ShopSearch filters={filters} />
         <div className="mt-4">
-          <ActiveFilters filters={filters} facets={facets} promoName={promotion?.name ?? null} />
+          <ActiveFilters filters={filters} facets={facets} promoName={promoName} />
         </div>
 
         <div className="mt-6">

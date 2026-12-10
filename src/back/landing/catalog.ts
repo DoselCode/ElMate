@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { safeSearch } from "@/shared/query";
-import { offerableFacets, parseShopFilters } from "@/shared/shop-filters";
+import { ALL_PROMOS, offerableFacets, parseShopFilters } from "@/shared/shop-filters";
 import type { SearchParams } from "@/shared/query";
 import { EMPTY_FACETS, type HomeData, type ProductPageData, type PublicCategory, type PublicPaymentMethod, type PublicProduct, type PublicPromotion, type PublicVariant, type SearchResult, type ShopFacets, type ShopFilters, type StoreInfo } from "@/shared/types";
 import { demoSource } from "./demo-source";
@@ -84,11 +84,18 @@ export async function resolveShopFilters(sp: SearchParams): Promise<ShopFilters>
   return parseShopFilters(sp, await getShopOptionKeys());
 }
 
+/** Productos de una promoción, o de todas las vigentes con ALL_PROMOS. */
+const getPromoProductIds = cache(async (promo: string): Promise<string[]> => {
+  const slugs = promo === ALL_PROMOS ? (await getPromotions()).map((p) => p.slug) : [promo];
+  const ids = await Promise.all(slugs.map((slug) => safe("los productos de la promoción", [] as string[], () => source.promotionProductIds(slug))));
+  return [...new Set(ids.flat())];
+});
+
 /** Filtros de la tienda en el formato de las consultas; null si la promo pedida no tiene productos. */
 async function shopQueryFilters(f: ShopFilters): Promise<FacetQuery | null> {
   let ids: string[] | undefined;
   if (f.promo) {
-    ids = await safe("los productos de la promoción", [] as string[], () => source.promotionProductIds(f.promo));
+    ids = await getPromoProductIds(f.promo);
     if (ids.length === 0) return null;
   }
   return {

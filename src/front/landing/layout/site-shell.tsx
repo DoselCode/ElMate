@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { PublicCategory, StoreInfo } from "@/shared/types";
+import { ALL_PROMOS } from "@/shared/shop-filters";
 import { normalizeWhatsappNumber } from "@/shared/whatsapp";
 import { CartDrawer } from "../cart/cart-drawer";
 import { CartProvider } from "../cart/cart-provider";
@@ -11,10 +12,13 @@ import { WhatsappFloat } from "./whatsapp-float";
 export function SiteShell({
   store,
   categories,
+  hasPromotions,
   children,
 }: {
   store: StoreInfo;
   categories: PublicCategory[];
+  /** Con alguna promo vigente, "Promociones" cierra la lista de categorías del menú. */
+  hasPromotions: boolean;
   children: ReactNode;
 }) {
   const links: NavLink[] = [
@@ -22,7 +26,10 @@ export function SiteShell({
     {
       href: "/tienda",
       label: "Categorías",
-      children: categories.map((c) => ({ href: `/tienda?categoria=${c.slug}`, label: c.name })),
+      children: [
+        ...categories.map((c) => ({ href: `/tienda?categoria=${c.slug}`, label: c.name })),
+        ...(hasPromotions ? [{ href: `/tienda?promo=${ALL_PROMOS}`, label: "Promociones" }] : []),
+      ],
     },
     { href: "/tienda", label: "Tienda" },
     { href: "#contacto", label: "Contacto" },
