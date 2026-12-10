@@ -122,9 +122,23 @@ describe("productJsonLd", () => {
     });
   });
 
-  it("variantes con precios distintos: AggregateOffer con el rango", () => {
-    const ld = productJsonLd(product({ has_price_range: true }), [variant({ price: 30000 }), variant({ id: "v2", price: 18000, in_stock: false })], SITE);
-    expect(ld.offers).toMatchObject({ "@type": "AggregateOffer", lowPrice: 18000, highPrice: 30000, offerCount: 2, priceCurrency: "ARS", availability: "https://schema.org/InStock" });
+  it("varias variantes: un Offer por variante con su precio y su stock (Google no acepta AggregateOffer para variantes)", () => {
+    const ld = productJsonLd(
+      product({ has_price_range: true }),
+      [variant({ label: "Grande", price: 30000 }), variant({ id: "v2", label: "Chico", price: 18000, in_stock: false })],
+      SITE,
+    );
+    const common = { "@type": "Offer", priceCurrency: "ARS", itemCondition: "https://schema.org/NewCondition", url: "https://elmate.com.ar/producto/mate-imperial" };
+    expect(ld.offers).toEqual([
+      { ...common, name: "Grande", price: 30000, availability: "https://schema.org/InStock" },
+      { ...common, name: "Chico", price: 18000, availability: "https://schema.org/OutOfStock" },
+    ]);
+    expect(JSON.stringify(ld)).not.toContain("AggregateOffer");
+  });
+
+  it("variante sin etiqueta: el Offer no lleva nombre vacío", () => {
+    const ld = productJsonLd(product(), [variant({ label: "" }), variant({ id: "v2", label: "", price: 18000 })], SITE);
+    expect((ld.offers as object[]).every((o) => !("name" in o))).toBe(true);
   });
 
   it("sin stock en ninguna variante: OutOfStock", () => {
