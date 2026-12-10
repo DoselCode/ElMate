@@ -76,14 +76,27 @@ const availability = (inStock: boolean) => (inStock ? "https://schema.org/InStoc
 export const productDescription = (product: Pick<PublicProduct, "name" | "description">) =>
   product.description.trim() || `${product.name} en El Mate, ${STORE_CITY}.`;
 
-/** Producto con su precio en pesos y si hay stock: lo que Google muestra en los resultados. */
+/**
+ * Producto con su precio en pesos y si hay stock: lo que Google muestra en los resultados.
+ * Con varias variantes va un Offer por variante: Google pide no usar AggregateOffer para variantes.
+ */
 export function productJsonLd(product: PublicProduct, variants: PublicVariant[], site: string): JsonLd {
   const url = `${site}/producto/${product.slug}`;
-  const prices = variants.length > 0 ? variants.map((v) => v.price) : [product.price];
-  const inStock = variants.length > 0 ? variants.some((v) => v.in_stock) : product.in_stock;
-  const low = Math.min(...prices);
-  const high = Math.max(...prices);
-  const common = { priceCurrency: "ARS", availability: availability(inStock), itemCondition: "https://schema.org/NewCondition", url };
+  const offer = (price: number, inStock: boolean, name = "") => ({
+    "@type": "Offer",
+    ...(name ? { name } : {}),
+    price,
+    priceCurrency: "ARS",
+    availability: availability(inStock),
+    itemCondition: "https://schema.org/NewCondition",
+    url,
+  });
+  const offers =
+    variants.length > 1
+      ? variants.map((v) => offer(v.price, v.in_stock, v.label))
+      : variants.length === 1
+        ? offer(variants[0].price, variants[0].in_stock)
+        : offer(product.price, product.in_stock);
   return {
     "@context": "https://schema.org",
     "@type": "Product",
@@ -93,10 +106,7 @@ export function productJsonLd(product: PublicProduct, variants: PublicVariant[],
     url,
     ...(product.brand ? { brand: { "@type": "Brand", name: product.brand } } : {}),
     ...(product.category_name ? { category: product.category_name } : {}),
-    offers:
-      low === high
-        ? { "@type": "Offer", price: low, ...common }
-        : { "@type": "AggregateOffer", lowPrice: low, highPrice: high, offerCount: prices.length, ...common },
+    offers,
   };
 }
 
