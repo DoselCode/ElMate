@@ -34,7 +34,8 @@ export async function saveProductAction(input: unknown): Promise<ActionResult<{ 
   // Al editar se conserva el slug (la URL pública no cambia si se renombra el producto)
   let slug: string;
   if (product.id) {
-    const { data } = await supabase.from("products").select("slug").eq("id", product.id).maybeSingle();
+    const { data, error } = await supabase.from("products").select("slug").eq("id", product.id).maybeSingle();
+    if (error) return { ok: false, error: friendlyDbError(error) };
     if (!data) return { ok: false, error: "El producto ya no existe." };
     slug = data.slug;
   } else {

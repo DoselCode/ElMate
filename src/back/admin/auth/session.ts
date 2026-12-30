@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
+import { dataOrThrow } from "@/back/shared/db-errors";
 import { createClient } from "@/back/shared/supabase/server";
 import { homeFor } from "@/shared/roles";
 import type { Role } from "@/shared/types";
@@ -19,19 +20,20 @@ export type CurrentUser = {
 
 /**
  * Usuario logueado y activo, o null. El JWT se verifica con getClaims(); el rol se lee de la base
- * (no del token) para que un cambio de rol o una baja tengan efecto inmediato.
+ * (no del token) para que un cambio de rol o una baja tengan efecto inmediato. Falla si no se pudo leer.
  */
-export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
+const readUser = cache(async (): Promise<CurrentUser | null> => {
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
   const claims = data?.claims;
   if (!claims?.sub) return null;
 
-  const { data: profile } = await supabase
+  const res = await supabase
     .from("profiles")
     .select("full_name, role, active")
     .eq("id", claims.sub)
     .maybeSingle();
+  const profile = dataOrThrow(res, "el usuario");
   if (!profile?.active) return null;
 
   return {
@@ -42,9 +44,19 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   };
 });
 
-/** Para páginas y acciones del panel: cualquier personal activo. */
+/** Para Server Actions: el usuario, o null si no hay sesión o no se pudo comprobar (el formulario sigue en pantalla). */
+export async function getCurrentUser(): Promise<CurrentUser | null> {
+  try {
+    return await readUser();
+  } catch (error) {
+    console.error("No se pudo comprobar el usuario", error);
+    return null;
+  }
+}
+
+/** Para páginas del panel: cualquier personal activo. Un corte de conexión no manda al login: falla y se reintenta. */
 export async function requireStaff(): Promise<CurrentUser> {
-  const user = await getCurrentUser();
+  const user = await readUser();
   if (!user) redirect("/admin/login?error=sin-acceso");
   return user;
 }

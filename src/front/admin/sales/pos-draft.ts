@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import type { SaleAttempt } from "@/shared/sale-attempt";
 import type { SellableItem } from "@/shared/types";
 
 /**
@@ -24,6 +25,8 @@ export type PosDraft = {
   methodId: string | null;
   customer: string;
   notes: string;
+  /** Último intento de cobro sin respuesta confirmada: sobrevive a recargar la página. */
+  attempt: SaleAttempt | null;
 };
 
 const STORAGE_KEY = "elmate-pos-draft-v1";
@@ -36,6 +39,7 @@ export const EMPTY_DRAFT: PosDraft = {
   methodId: null,
   customer: "",
   notes: "",
+  attempt: null,
 };
 
 let cache: PosDraft | null = null;
@@ -53,6 +57,7 @@ function sanitize(value: unknown): PosDraft {
     methodId: typeof v.methodId === "string" ? v.methodId : null,
     customer: str(v.customer),
     notes: str(v.notes),
+    attempt: typeof v.attempt?.id === "string" && typeof v.attempt.content === "string" ? v.attempt : null,
   };
 }
 

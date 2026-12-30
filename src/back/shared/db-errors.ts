@@ -1,6 +1,15 @@
 type PgError = { message?: string; code?: string; details?: string | null };
 
 /**
+ * Los datos de una lectura, o un error si falló. Para lo que no puede confundirse con "no hay nada":
+ * un total en $0 o una caja "cerrada" por un corte de conexión llevan a decisiones equivocadas.
+ */
+export function dataOrThrow<T>(res: { data: T; error: PgError | null }, what: string): T {
+  if (res.error) throw new Error(`No se pudo leer ${what}: ${res.error.message ?? res.error.code ?? "error desconocido"}`);
+  return res.data;
+}
+
+/**
  * Traduce errores de Postgres/PostgREST a mensajes para el usuario.
  * Los `raise exception` de nuestras funciones SQL (código P0001) ya vienen en español y se muestran tal cual.
  */

@@ -1,5 +1,6 @@
 import "server-only";
 import { requireAdmin, requireStaff } from "@/back/admin/auth/session";
+import { dataOrThrow } from "@/back/shared/db-errors";
 import { createClient } from "@/back/shared/supabase/server";
 import { createServiceClient } from "@/back/shared/supabase/service";
 import { fetchInstagramAccount } from "@/back/shared/instagram-api";
@@ -13,8 +14,8 @@ export async function getPaymentMethods(includeInactive = false): Promise<Paymen
   const supabase = await createClient();
   let query = supabase.from("payment_methods").select("id, name, adjustment_pct, is_cash, sort_order, active");
   if (!includeInactive) query = query.eq("active", true);
-  const [, { data }] = await Promise.all([requireStaff(), query.order("sort_order").order("name")]);
-  return ((data ?? []) as PaymentMethod[]).map(toMethod);
+  const [, res] = await Promise.all([requireStaff(), query.order("sort_order").order("name")]);
+  return ((dataOrThrow(res, "las formas de pago") ?? []) as PaymentMethod[]).map(toMethod);
 }
 
 /** Ajuste del efectivo (ej: −20): la ganancia de la lista se calcula sobre ese precio. */
@@ -27,11 +28,12 @@ export async function getCashAdjustmentPct(): Promise<number> {
 export async function getStoreSettings(): Promise<StoreSettingsInput> {
   const supabase = await createClient();
   // La lectura va en paralelo con el chequeo de admin (RLS igual protege la tabla): un viaje menos
-  const [, { data }] = await Promise.all([
+  const [, res] = await Promise.all([
     requireAdmin(),
     supabase.from("store_settings").select("*").eq("id", 1).maybeSingle(),
   ]);
-  const s = data ?? {};
+  // Con un error, el formulario saldría vacío y al guardarlo borraría los datos del local
+  const s = dataOrThrow(res, "los datos del local") ?? {};
   const text = (v: unknown) => (typeof v === "string" ? v : "");
   return {
     name: text(s.name) || "El Mate",

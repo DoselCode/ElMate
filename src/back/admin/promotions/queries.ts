@@ -1,6 +1,7 @@
 import "server-only";
 import { requireAdmin } from "@/back/admin/auth/session";
 import { guarded } from "@/back/admin/auth/guarded";
+import { dataOrThrow } from "@/back/shared/db-errors";
 import type { PromotionForEdit, PromotionRow, PromotionStatus } from "@/shared/types";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -50,11 +51,10 @@ export async function getPromotionForEdit(id: string): Promise<PromotionForEdit 
       supabase.from("promotion_items").select("variant_id, promo_price").eq("promotion_id", id),
     ]),
   );
-  const promo = promoRes.data;
+  const promo = dataOrThrow(promoRes, "la promoción");
   if (!promo) return null;
-  if (itemsRes.error) throw new Error("No se pudieron leer los productos de la promoción");
 
-  const items = itemsRes.data ?? [];
+  const items = dataOrThrow(itemsRes, "los productos de la promoción") ?? [];
   const variantIds = items.map((i) => i.variant_id);
   const details = variantIds.length
     ? await guarded(requireAdmin, (supabase) =>
@@ -63,8 +63,8 @@ export async function getPromotionForEdit(id: string): Promise<PromotionForEdit 
           .select("variant_id, product_name, variant_label, sku, price, image")
           .in("variant_id", variantIds),
       )
-    : { data: [] };
-  const byId = new Map((details.data ?? []).map((d) => [d.variant_id as string, d]));
+    : { data: [], error: null };
+  const byId = new Map((dataOrThrow(details, "los datos de los productos de la promoción") ?? []).map((d) => [d.variant_id as string, d]));
 
   return {
     id: promo.id,

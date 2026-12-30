@@ -1,6 +1,8 @@
 import "server-only";
 import { guarded } from "@/back/admin/auth/guarded";
 import { requireAdmin, requireStaff } from "@/back/admin/auth/session";
+import { dataOrThrow } from "@/back/shared/db-errors";
+import { fetchAll } from "@/back/shared/fetch-all";
 import { INCOME_MAX_YEAR, INCOME_MIN_YEAR, SALES_PAGE_SIZE, pageParam, param, type SearchParams } from "@/shared/query";
 import type {
   CashMethodTotal,
@@ -50,8 +52,8 @@ const SUMMARY_NUMBERS: (keyof CashSummary)[] = [
 /** Estado de la caja principal: si está abierta, sus totales, ventas por forma de pago y movimientos. */
 export async function getCashState(): Promise<CashState> {
   return guarded(requireStaff, async (supabase) => {
-    const { data: register } = await supabase
-      .from("registers").select("id").eq("active", true).order("name").limit(1).maybeSingle();
+    const register = dataOrThrow(
+      await supabase.from("registers").select("id").eq("active", true).order("name").limit(1).maybeSingle(), "la caja");
     if (!register) return { registerId: null, open: null, suggestedOpening: 0 };
 
     const [openRes, lastClosedRes] = await Promise.all([
@@ -60,10 +62,11 @@ export async function getCashState(): Promise<CashState> {
         .from("cash_sessions").select("cash_left").eq("register_id", register.id).eq("status", "cerrada")
         .order("closed_at", { ascending: false }).limit(1).maybeSingle(),
     ]);
-    const suggestedOpening = Number(lastClosedRes.data?.cash_left ?? 0);
-    if (!openRes.data) return { registerId: register.id, open: null, suggestedOpening };
+    const suggestedOpening = Number(dataOrThrow(lastClosedRes, "la última caja cerrada")?.cash_left ?? 0);
+    const open = dataOrThrow(openRes, "la caja abierta");
+    if (!open) return { registerId: register.id, open: null, suggestedOpening };
 
-    const summary = numbers(openRes.data as CashSummary, SUMMARY_NUMBERS);
+    const summary = numbers(open as CashSummary, SUMMARY_NUMBERS);
     const [byMethodRes, movementsRes] = await Promise.all([
       supabase.from("cash_session_by_method").select("payment_method_name, payment_is_cash, sales_count, total")
         .eq("session_id", summary.session_id).order("total", { ascending: false }),
@@ -71,8 +74,8 @@ export async function getCashState(): Promise<CashState> {
         .eq("session_id", summary.session_id).order("created_at"),
     ]);
 
-    const byMethod = ((byMethodRes.data ?? []) as CashMethodTotal[]).map((m) => numbers(m, ["total"]));
-    const movements: CashMovementRow[] = (movementsRes.data ?? []).map((m) => ({
+    const byMethod = ((dataOrThrow(byMethodRes, "las ventas de la caja") ?? []) as CashMethodTotal[]).map((m) => numbers(m, ["total"]));
+    const movements: CashMovementRow[] = (dataOrThrow(movementsRes, "los movimientos de la caja") ?? []).map((m) => ({
       id: m.id,
       type: m.type,
       amount: Number(m.amount),
@@ -87,18 +90,19 @@ export async function getCashState(): Promise<CashState> {
 /** Últimas cajas cerradas con su arqueo. */
 export async function getClosedSessions(limit = 15): Promise<ClosedSessionRow[]> {
   return guarded(requireStaff, async (supabase) => {
-    const { data: sessions } = await supabase
+    const sessionsRes = await supabase
       .from("cash_sessions")
       .select("id, opened_at, closed_at, opening_cash, expected_cash, counted_cash, difference, cash_left, notes, closer:profiles!cash_sessions_closed_by_fkey(full_name)")
       .eq("status", "cerrada")
       .order("closed_at", { ascending: false })
       .limit(limit);
+    const sessions = dataOrThrow(sessionsRes, "las cajas cerradas");
     if (!sessions?.length) return [];
 
-    const { data: sums } = await supabase
+    const sumsRes = await supabase
       .from("cash_session_summary").select("session_id, cash_sales, other_sales")
       .in("session_id", sessions.map((s) => s.id));
-    const byId = new Map((sums ?? []).map((s) => [s.session_id, s]));
+    const byId = new Map((dataOrThrow(sumsRes, "los totales de las cajas") ?? []).map((s) => [s.session_id, s]));
 
     return sessions.map((s) => ({
       id: s.id,
@@ -128,14 +132,17 @@ function nameOf(embedded: unknown): string | null {
 /** Todo lo que se puede vender (variantes activas), para buscar al instante en la pantalla de venta. */
 export async function getSellables(): Promise<SellableItem[]> {
   return guarded(requireStaff, async (supabase) => {
-    const { data } = await supabase
-      .from("stock_overview")
-      .select("variant_id, product_name, variant_label, sku, barcode, brand, category_name, price, stock, unit, track_stock, image")
-      .eq("active", true)
-      .order("product_name")
-      .order("variant_label")
-      .range(0, 4999);
-    return ((data ?? []) as SellableItem[]).map((r) => numbers(r, ["price", "stock"]));
+    const data = await fetchAll((from, to) =>
+      supabase
+        .from("stock_overview")
+        .select("variant_id, product_name, variant_label, sku, barcode, brand, category_name, price, stock, unit, track_stock, image")
+        .eq("active", true)
+        .order("product_name")
+        .order("variant_label")
+        .order("variant_id")
+        .range(from, to),
+    );
+    return (data as SellableItem[]).map((r) => numbers(r, ["price", "stock"]));
   });
 }
 
@@ -168,18 +175,21 @@ export async function getSales(f: SalesFilters): Promise<Paged<SaleRow> & { tota
     if (f.method) list = list.eq("payment_method_name", f.method);
     if (f.status) list = list.eq("status", f.status);
 
-    let paid = supabase.from("sales").select("total, payment_method_name")
-      .eq("status", "pagada").gte("created_at", range.from).lte("created_at", range.to);
-    if (f.method) paid = paid.eq("payment_method_name", f.method);
+    const paidPage = (first: number, last: number) => {
+      let paid = supabase.from("sales").select("total, payment_method_name")
+        .eq("status", "pagada").gte("created_at", range.from).lte("created_at", range.to);
+      if (f.method) paid = paid.eq("payment_method_name", f.method);
+      return paid.order("created_at").order("id").range(first, last);
+    };
 
-    const [listRes, paidRes] = await Promise.all([
+    const [listRes, paid] = await Promise.all([
       list.order("created_at", { ascending: false }).range(from, from + SALES_PAGE_SIZE - 1),
-      f.status === "anulada" ? Promise.resolve({ data: [] as { total: number; payment_method_name: string }[] }) : paid.range(0, 9999),
+      f.status === "anulada" ? [] : fetchAll(paidPage),
     ]);
 
     const byMethod = new Map<string, number>();
     let total = 0;
-    for (const s of paidRes.data ?? []) {
+    for (const s of paid) {
       total += Number(s.total);
       byMethod.set(s.payment_method_name, (byMethod.get(s.payment_method_name) ?? 0) + Number(s.total));
     }
@@ -189,7 +199,7 @@ export async function getSales(f: SalesFilters): Promise<Paged<SaleRow> & { tota
       total: listRes.count ?? 0,
       error: Boolean(listRes.error),
       totals: {
-        count: paidRes.data?.length ?? 0,
+        count: paid.length,
         total: Math.round(total * 100) / 100,
         byMethod: [...byMethod].map(([name, t]) => ({ name, total: Math.round(t * 100) / 100 })).sort((a, b) => b.total - a.total),
       },
@@ -211,9 +221,10 @@ export async function getSaleDetail(id: string): Promise<SaleDetail | null> {
         .eq("sale_id", id).order("product_name"),
       supabase.from("store_settings").select("name, address, phone, legal_name, cuit, tax_condition").eq("id", 1).maybeSingle(),
     ]);
-    if (!saleRes.data) return null;
+    const sale = dataOrThrow(saleRes, "la venta");
+    if (!sale) return null;
 
-    const items: SaleItemRow[] = (itemsRes.data ?? []).map((i) => ({
+    const items: SaleItemRow[] = (dataOrThrow(itemsRes, "los productos de la venta") ?? []).map((i) => ({
       product_name: i.product_name,
       variant_label: i.variant_label,
       sku: i.sku,
@@ -225,7 +236,7 @@ export async function getSaleDetail(id: string): Promise<SaleDetail | null> {
       line_total: Number(i.line_total),
     }));
     const store: TicketStore = storeRes.data ?? { name: "El Mate", address: null, phone: null, legal_name: null, cuit: null, tax_condition: null };
-    return { sale: numbers(saleRes.data as SaleRow, SALE_NUMBERS), items, store };
+    return { sale: numbers(sale as SaleRow, SALE_NUMBERS), items, store };
   });
 }
 
@@ -270,7 +281,7 @@ export async function getIncomeReport(year: number): Promise<{ months: IncomeMon
     }));
     const at = (month: string) => months[Number(month.slice(5, 7)) - 1];
 
-    for (const r of incomeRes.data ?? []) {
+    for (const r of dataOrThrow(incomeRes, "los ingresos") ?? []) {
       const m = at(r.month);
       const t = Number(r.total);
       if (r.payment_is_cash) m.cash += t; else m.other += t;
@@ -279,8 +290,8 @@ export async function getIncomeReport(year: number): Promise<{ months: IncomeMon
       m.byMethod.push({ name: r.payment_method_name, total: t });
       m.source = "sistema";
     }
-    for (const r of profitRes.data ?? []) at(r.month).cost = r.cost === null ? null : Number(r.cost);
-    for (const r of historyRes.data ?? []) {
+    for (const r of dataOrThrow(profitRes, "los costos") ?? []) at(r.month).cost = r.cost === null ? null : Number(r.cost);
+    for (const r of dataOrThrow(historyRes, "el historial de ingresos") ?? []) {
       const m = at(r.month);
       m.cash += Number(r.cash_amount);
       m.other += Number(r.other_amount);
@@ -293,7 +304,11 @@ export async function getIncomeReport(year: number): Promise<{ months: IncomeMon
 
     const current = Number(todayAR().slice(0, 4));
     const years = new Set<number>([current, Math.min(current + 1, INCOME_MAX_YEAR), year]);
-    for (const r of [...(historyYearsRes.data ?? []), ...(salesYearsRes.data ?? [])]) years.add(Number(r.month.slice(0, 4)));
+    const withData = [
+      ...(dataOrThrow(historyYearsRes, "los años del historial") ?? []),
+      ...(dataOrThrow(salesYearsRes, "los años con ventas") ?? []),
+    ];
+    for (const r of withData) years.add(Number(r.month.slice(0, 4)));
     return { months, years: [...years].sort((a, b) => a - b) };
   });
 }

@@ -39,6 +39,8 @@ export const discountSchema = z
   .refine((d) => d.type === "amount" || d.value <= 100, { path: ["value"], error: "Entre 0 y 100 %" });
 
 export const saleSchema = z.object({
+  /** Identifica el intento de cobro: al reintentar, la base no registra la venta dos veces (shared/sale-attempt.ts). */
+  requestId: z.uuid(),
   paymentMethodId: z.uuid({ error: "Elegí la forma de pago" }),
   items: z
     .array(
