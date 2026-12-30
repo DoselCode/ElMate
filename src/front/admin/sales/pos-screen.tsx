@@ -240,7 +240,9 @@ export function PosScreen({
   }
 
   return (
-    <div className="space-y-6">
+    // En escritorio la pantalla mide justo el alto visible (3rem: el margen del panel) y la lista usa lo que queda:
+    // si aparece un aviso arriba se achica ella, y el paginador sigue a la vista
+    <div className="flex flex-col gap-6 lg:h-[calc(100svh-3rem)] lg:min-h-[34rem]">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Nueva venta</h1>
         {isAdmin && (
@@ -296,8 +298,8 @@ export function PosScreen({
       </Modal>
 
       {/* El carrito es ancho para que las formas de pago se lean enteras (a cambio, una columna menos de productos) */}
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_30rem] 2xl:grid-cols-[minmax(0,1fr)_32rem]">
-        <section aria-label="Productos de la venta" className="space-y-4">
+      <div className="grid items-start gap-6 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_30rem] lg:grid-rows-[minmax(0,1fr)] 2xl:grid-cols-[minmax(0,1fr)_32rem]">
+        <section aria-label="Productos de la venta" className="flex flex-col gap-4 lg:h-full lg:min-h-0">
           {/* Buscador */}
           <div>
             <label htmlFor="pos-search" className="sr-only">Buscar producto</label>
@@ -330,13 +332,13 @@ export function PosScreen({
 
           {/* Productos: paginados y con scroll propio (el buscador, el paginador y el carrito quedan a la vista);
               los que no tienen stock se ven grises y no se pueden agregar */}
-          <div id="pos-products" aria-label="Productos" className="space-y-3">
+          <div id="pos-products" aria-label="Productos" className="flex flex-col gap-3 lg:min-h-0 lg:flex-1">
             {filtered.length === 0 ? (
               <p className="rounded-2xl bg-surface px-4 py-6 text-center text-sm text-muted">No hay productos con “{query}”.</p>
             ) : (
               <ul
                 key={currentPage}
-                className="grid max-h-[60svh] grid-cols-2 content-start gap-2 overflow-y-auto overscroll-contain pr-1 sm:grid-cols-3 lg:max-h-[calc(100svh-17rem)] lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
+                className="grid max-h-[60svh] grid-cols-2 content-start gap-2 overflow-y-auto overscroll-contain pr-1 sm:grid-cols-3 lg:max-h-none lg:min-h-0 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
               >
                 {pageItems.map((i) => {
                   const out = outOfStock(i);
@@ -432,7 +434,7 @@ export function PosScreen({
             const item = items.find((x) => x.variant_id === id);
             if (item) add(item);
           }}
-          className={`space-y-4 rounded-[var(--radius-card)] p-5 shadow-sm transition lg:sticky lg:top-6 lg:max-h-[calc(100svh-3rem)] lg:overflow-y-auto ${
+          className={`space-y-4 rounded-[var(--radius-card)] p-5 shadow-sm transition lg:max-h-full lg:overflow-y-auto ${
             dragOver ? "bg-primary-soft ring-4 ring-primary/40" : dragging ? "bg-surface ring-2 ring-primary/30" : "bg-surface"
           }`}
         >
