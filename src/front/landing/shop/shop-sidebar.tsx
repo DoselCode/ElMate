@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useId, useState, type ReactNode } from "react";
 import { CaretDown } from "@phosphor-icons/react";
+import { LinkProgress, NavProgress } from "@/front/shared/ui/nav-progress";
 import { shopQuery, toggleValue } from "@/shared/shop-filters";
 import type { FacetValue, ShopFacets, ShopFilters } from "@/shared/types";
 import { useShopNavigation } from "./use-shop-navigation";
@@ -42,7 +43,7 @@ function Check({ label, count, checked, onChange }: { label: string; count: numb
 }
 
 function PriceFilter({ filters, facets }: { filters: ShopFilters; facets: ShopFacets }) {
-  const { apply } = useShopNavigation(filters);
+  const { apply, pending } = useShopNavigation(filters);
   const id = useId();
   const [min, setMin] = useState(filters.price.min?.toString() ?? "");
   const [max, setMax] = useState(filters.price.max?.toString() ?? "");
@@ -78,6 +79,7 @@ function PriceFilter({ filters, facets }: { filters: ShopFilters; facets: ShopFa
       }}
       className="flex items-center gap-2"
     >
+      <NavProgress active={pending} />
       <label className="sr-only" htmlFor={`${id}-min`}>Precio mínimo</label>
       <input id={`${id}-min`} type="number" inputMode="numeric" min={0} value={min} onChange={(e) => setMin(e.target.value)} onBlur={submit}
         placeholder={facets.price ? `$ ${Math.floor(facets.price.min)}` : "Mínimo"} className={input} />
@@ -93,7 +95,7 @@ function PriceFilter({ filters, facets }: { filters: ShopFilters; facets: ShopFa
 
 /** Filtros de la tienda en secciones plegables. Las opciones y sus cantidades salen de la base. */
 export function ShopSidebar({ filters, facets }: { filters: ShopFilters; facets: ShopFacets }) {
-  const { apply } = useShopNavigation(filters);
+  const { apply, pending } = useShopNavigation(filters);
   const categories = facets.categories.some((c) => c.slug === filters.category) || !filters.category
     ? facets.categories
     : [...facets.categories, { slug: filters.category, name: filters.category, count: 0 }];
@@ -107,6 +109,7 @@ export function ShopSidebar({ filters, facets }: { filters: ShopFilters; facets:
 
   return (
     <nav aria-label="Filtros" className="text-foreground">
+      <NavProgress active={pending} />
       {categories.length > 0 && (
         <Section title="Categoría" open>
           <ul className="space-y-2">
@@ -114,6 +117,7 @@ export function ShopSidebar({ filters, facets }: { filters: ShopFilters; facets:
               <li>
                 <Link href={`/tienda${shopQuery(filters, { category: "" })}`} scroll={false} className="text-sm font-semibold text-muted hover:text-primary">
                   ← Todas las categorías
+                  <LinkProgress />
                 </Link>
               </li>
             )}
@@ -128,6 +132,7 @@ export function ShopSidebar({ filters, facets }: { filters: ShopFilters; facets:
                     className={`text-sm hover:text-primary ${active ? "font-bold text-primary" : ""}`}
                   >
                     {c.name} <span className="text-muted">({c.count})</span>
+                    <LinkProgress />
                   </Link>
                 </li>
               );

@@ -54,9 +54,11 @@ export function MovementsScreen({ list, filters }: { list: Promise<Paged<Movemen
       </AutoFilterForm>
 
       {/* Sin key: al filtrar, la tabla anterior queda a la vista hasta que llegan las filas nuevas (sin esqueleto) */}
-      <Suspense fallback={<TableSkeleton />}>
-        <MovementsResults list={list} hasFilters={hasFilters} page={page} q={q} type={type} />
-      </Suspense>
+      <div data-nav-results className="space-y-6">
+        <Suspense fallback={<TableSkeleton />}>
+          <MovementsResults list={list} hasFilters={hasFilters} page={page} q={q} type={type} />
+        </Suspense>
+      </div>
     </div>
   );
 }

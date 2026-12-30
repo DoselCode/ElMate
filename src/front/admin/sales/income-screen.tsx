@@ -2,6 +2,7 @@ import Link from "next/link";
 import { CaretLeft, CaretRight, MicrosoftExcelLogo } from "@phosphor-icons/react/dist/ssr";
 import { Badge } from "@/front/shared/ui/badge";
 import { buttonClass } from "@/front/shared/ui/button";
+import { LinkProgress } from "@/front/shared/ui/nav-progress";
 import { formatMoney } from "@/shared/format";
 import { INCOME_MAX_YEAR, INCOME_MIN_YEAR } from "@/shared/query";
 import type { IncomeMonth } from "@/shared/types";
@@ -25,7 +26,7 @@ export function IncomeScreen({ year, years, months, currentMonth }: { year: numb
   const best = withData.reduce<IncomeMonth | null>((b, m) => (b === null || m.total > b.total ? m : b), null);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-nav-results>
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-display text-2xl font-bold">Ingresos {year}</h1>
         <div className="flex flex-wrap items-center gap-3">
@@ -46,6 +47,7 @@ export function IncomeScreen({ year, years, months, currentMonth }: { year: numb
                 className={`rounded-full px-4 py-1.5 text-sm font-semibold ${y === year ? "bg-primary text-white" : "text-muted hover:text-foreground"}`}
               >
                 {y}
+                <LinkProgress />
               </Link>
             ))}
             <YearArrow year={year + 1} disabled={year >= INCOME_MAX_YEAR} label="Año siguiente">
@@ -145,6 +147,7 @@ function YearArrow({ year, disabled, label, children }: { year: number; disabled
   return (
     <Link href={`/admin/ingresos?year=${year}`} aria-label={`${label} (${year})`} className={`${className} text-muted hover:bg-primary-soft hover:text-foreground`}>
       {children}
+      <LinkProgress />
     </Link>
   );
 }

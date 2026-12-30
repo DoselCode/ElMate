@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Faders, X } from "@phosphor-icons/react";
+import { NavProgress } from "@/front/shared/ui/nav-progress";
 import { activeFilterCount } from "@/shared/shop-filters";
 import type { ShopFacets, ShopFilters, ShopSort } from "@/shared/types";
 import { hasFacets, ShopSidebar } from "./shop-sidebar";
@@ -58,7 +59,7 @@ export function ShopLayout({
   facets: ShopFacets;
   children: ReactNode;
 }) {
-  const { apply } = useShopNavigation(filters);
+  const { apply, pending } = useShopNavigation(filters);
   // El servidor siempre los muestra; en el navegador se lee la preferencia guardada
   const hidden = useSyncExternalStore(subscribeHidden, readHidden, () => false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -83,6 +84,7 @@ export function ShopLayout({
 
   return (
     <>
+      <NavProgress active={pending} />
       <header className="mt-3 flex flex-wrap items-center justify-between gap-4">
         <h1 className="font-display text-3xl font-bold sm:text-4xl">
           {title} <span className="text-muted">({total})</span>
@@ -163,7 +165,7 @@ export function ShopLayout({
               <ShopSidebar filters={filters} facets={facets} />
             </div>
             <footer className="border-t border-border bg-surface p-4">
-              <button type="button" onClick={closeDrawer}
+              <button type="button" onClick={closeDrawer} data-nav-results
                 className="w-full cursor-pointer rounded-full bg-primary py-3 text-sm font-bold text-white hover:bg-primary-hover">
                 Ver {total} {total === 1 ? "producto" : "productos"}
               </button>

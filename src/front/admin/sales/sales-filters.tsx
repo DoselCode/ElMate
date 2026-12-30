@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { buttonClass } from "@/front/shared/ui/button";
 import { DateInput } from "@/front/shared/ui/date-input";
 import { inputClass } from "@/front/shared/ui/field";
 import { FilterField } from "@/front/shared/ui/filter-field";
+import { LinkProgress, NavProgress } from "@/front/shared/ui/nav-progress";
 import { buildQuery } from "@/shared/query";
 import type { PaymentMethod, SalesFilters } from "@/shared/types";
 import { saveSalesQuery } from "./sales-last-query";
@@ -30,6 +31,7 @@ export function SalesFilterBar({
 }) {
   const router = useRouter();
   const pathname = usePathname();
+  const [pending, startTransition] = useTransition();
   const [values, setValues] = useState<Values>(filters);
   const [seen, setSeen] = useState(filters);
 
@@ -51,7 +53,7 @@ export function SalesFilterBar({
     // Con una fecha borrada o incompleta no se busca todavía
     if (!next.from || !next.to) return;
     const query = buildQuery({ from: next.from, to: next.to, method: next.method, status: next.status });
-    router.replace(`${pathname}${query}`, { scroll: false });
+    startTransition(() => router.replace(`${pathname}${query}`, { scroll: false }));
   }
 
   // Si el rango queda al revés, la otra fecha lo acompaña
@@ -59,7 +61,8 @@ export function SalesFilterBar({
   const setTo = (to: string) => apply({ ...values, to, from: to && values.from && to < values.from ? to : values.from });
 
   return (
-    <div role="search" className="flex flex-wrap items-end gap-3">
+    <div role="search" aria-busy={pending} className="flex flex-wrap items-end gap-3">
+      <NavProgress active={pending} />
       <FilterField id="from" label="Desde">
         <DateInput id="from" value={values.from} max={today} onChange={setFrom} />
       </FilterField>
@@ -87,7 +90,7 @@ export function SalesFilterBar({
         </select>
       </FilterField>
       {showReset && (
-        <Link href="/admin/ventas" className={buttonClass("ghost")}>Ver hoy</Link>
+        <Link href="/admin/ventas" className={buttonClass("ghost")}>Ver hoy<LinkProgress /></Link>
       )}
     </div>
   );
