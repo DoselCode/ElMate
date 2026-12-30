@@ -1,0 +1,53 @@
+name: Backup diario
+
+# Copia la base y las fotos a Cloudflare R2. Cómo se configura y cómo se restaura: docs/BACKUPS.md
+on:
+  schedule:
+    - cron: "17 7 * * *" # 04:17 en Argentina
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write # para reactivar la programación (último paso)
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      # Base vacía donde se prueba restaurar cada copia
+      verify:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: verify
+        ports: ["5433:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Instalar pg_dump 17
+        run: |
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Copia de seguridad
+        run: bash scripts/backup/backup.sh
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: https://f66cd56a9899e5eeea0c72dcb9152ce0.r2.cloudflarestorage.com
+          R2_BUCKET: elmate-backups
+          SUPABASE_URL: https://yazwjcnlaxwwhisltggc.supabase.co
+          VERIFY_DB_URL: postgresql://postgres:verify@localhost:5433/postgres
+      # GitHub apaga las tareas programadas tras 60 días sin commits en repos públicos: esto reinicia la cuenta
+      - name: Mantener activa la programación
+        if: always()
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/backup.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -25,7 +25,7 @@ Referencias: ✅ hecho y visible · 🟡 parcial · ⏳ pendiente.
 | 3. Gestión de caja y ventas | 10 | ✅ | Pantalla de venta con búsqueda y lector de código de barras, ajuste automático por forma de pago, descuento sobre el total, ticket (no válido como factura), anulación con motivo y usuario. ⏳ Para cerrar el módulo: descuento por producto y en %, y **permitir vender sin stock con advertencia** (hoy la venta se bloquea). |
 | 4. Dashboard administrativo | 6 | ⏳ | Indicadores del día, estado de caja, últimos movimientos, ranking de más vendidos y sin movimiento. (La pantalla "Ingresos" mensual ya existe, oculta.) |
 | 5. Cierre de caja y arqueo | 5 | ✅ | Apertura con efectivo inicial, retiros e ingresos de efectivo, cierre con sobrante/faltante, historial de cierres. |
-| 6. Infraestructura, despliegue y backups | 2 | 🟡 | Base en Supabase lista. ⏳ Despliegue en Vercel. Backups diarios con 30 días: el plan gratis de Supabase no los incluye (requiere plan Pro). |
+| 6. Infraestructura, despliegue y backups | 2 | 🟡 | Web en Vercel y base en Supabase. Backups diarios con 30 días en Cloudflare R2: ver [BACKUPS.md](BACKUPS.md). |
 | 7. Puesta en marcha y capacitación | 2 | 🟡 | Catálogo inicial cargado (494 de hasta 500). ⏳ Stock inicial (el Excel no lo trae) y capacitación. |
 
 ## Landing El Mate (28 h)
