@@ -304,7 +304,11 @@ export async function getIncomeReport(year: number): Promise<{ months: IncomeMon
 
     const current = Number(todayAR().slice(0, 4));
     const years = new Set<number>([current, Math.min(current + 1, INCOME_MAX_YEAR), year]);
-    for (const r of [...(historyYearsRes.data ?? []), ...(salesYearsRes.data ?? [])]) years.add(Number(r.month.slice(0, 4)));
+    const withData = [
+      ...(dataOrThrow(historyYearsRes, "los años del historial") ?? []),
+      ...(dataOrThrow(salesYearsRes, "los años con ventas") ?? []),
+    ];
+    for (const r of withData) years.add(Number(r.month.slice(0, 4)));
     return { months, years: [...years].sort((a, b) => a - b) };
   });
 }

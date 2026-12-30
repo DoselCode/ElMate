@@ -28,10 +28,11 @@ export async function savePromotionAction(input: unknown): Promise<ActionResult<
 
   // La promo tiene que ser más barata que el precio de lista: si no, la web la ignoraría sin avisar
   if (promo.items.length > 0) {
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("stock_overview")
       .select("variant_id, product_name, price")
       .in("variant_id", promo.items.map((i) => i.variantId));
+    if (error) return { ok: false, error: friendlyDbError(error) };
     const list = new Map((data ?? []).map((r) => [r.variant_id as string, r]));
     for (const [i, item] of promo.items.entries()) {
       const row = list.get(item.variantId);
@@ -49,7 +50,8 @@ export async function savePromotionAction(input: unknown): Promise<ActionResult<
   // Al editar se conserva el slug (los links ?promo=... no cambian si se renombra)
   let slug: string;
   if (promo.id) {
-    const { data } = await supabase.from("promotions").select("slug").eq("id", promo.id).maybeSingle();
+    const { data, error } = await supabase.from("promotions").select("slug").eq("id", promo.id).maybeSingle();
+    if (error) return { ok: false, error: friendlyDbError(error) };
     if (!data) return { ok: false, error: "La promoción ya no existe." };
     slug = data.slug;
   } else {
