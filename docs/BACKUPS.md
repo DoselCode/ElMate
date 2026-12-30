@@ -20,9 +20,11 @@ En GitHub: repositorio → **Settings → Secrets and variables → Actions → 
 | Secreto | De dónde sale |
 | --- | --- |
 | `R2_ACCESS_KEY_ID` y `R2_SECRET_ACCESS_KEY` | Cloudflare → R2 → **Manage API Tokens → Create Account API token**. Permiso **Object Read & Write**, solo para el bucket `elmate-backups`. Se muestran una única vez |
-| `SUPABASE_DB_URL` | Vercel → proyecto `el-mate` → **Settings → Environment Variables → `POSTGRES_URL_NON_POOLING`**. También está en Supabase → **Connect → Session pooler** (puerto 5432), completando la contraseña de la base |
+| `SUPABASE_DB_URL` | Supabase → proyecto → **Connect → Session pooler** (puerto 5432). Reemplazar `[YOUR-PASSWORD]`, corchetes incluidos, por la contraseña de la base (no la de la cuenta de Supabase). Si tiene símbolos como `@`, `#` o `/`, van codificados (`@` es `%40`) |
 
 La conexión tiene que ser la de `pooler.supabase.com` con puerto **5432**: la directa (`db.….supabase.co`) no funciona desde GitHub y la del puerto 6543 no sirve para copias.
+
+Si se cambia la contraseña de la base, hay que actualizar también `SUPABASE_DB_URL`: si no, las copias empiezan a fallar. Estas claves no se cargan en Vercel; las usa solo GitHub Actions.
 
 ## Hacer una copia ahora
 
