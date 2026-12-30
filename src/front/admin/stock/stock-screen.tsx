@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import { Plus } from "@phosphor-icons/react/dist/ssr";
 import { SummarySkeleton, TableSkeleton } from "@/front/admin/layout/panel-loading";
 import { AutoFilterForm } from "@/front/shared/ui/auto-filter-form";
+import { LinkProgress } from "@/front/shared/ui/nav-progress";
 import { buttonClass } from "@/front/shared/ui/button";
 import { EmptyState, LoadError } from "@/front/shared/ui/empty-state";
 import { inputClass } from "@/front/shared/ui/field";
@@ -94,9 +95,11 @@ export function StockScreen({
 
       {/* Sin key: al filtrar, limpiar o cambiar de página la tabla anterior queda a la vista hasta que llegan
           las filas nuevas, sin esqueleto de "cargando" en el medio. El esqueleto sale solo en la primera carga. */}
-      <Suspense fallback={<TableSkeleton />}>
-        <StockResults list={list} hasFilters={hasFilters} isAdmin={isAdmin} page={page} filterParams={filterParams} />
-      </Suspense>
+      <div data-nav-results className="space-y-6">
+        <Suspense fallback={<TableSkeleton />}>
+          <StockResults list={list} hasFilters={hasFilters} isAdmin={isAdmin} page={page} filterParams={filterParams} />
+        </Suspense>
+      </div>
     </div>
   );
 }
@@ -155,6 +158,7 @@ function SummaryCard({ label, value, href, tone }: { label: string; value: numbe
     <Link href={href} className="rounded-[var(--radius-card)] bg-surface p-5 shadow-sm transition-shadow hover:shadow-md">
       <p className="text-xs font-bold uppercase tracking-wide text-muted">{label}</p>
       <p className={`mt-1 text-3xl font-extrabold tabular-nums ${color}`}>{value}</p>
+      <LinkProgress />
     </Link>
   );
 }

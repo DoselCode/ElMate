@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { buildQuery } from "@/shared/query";
+import { LinkProgress } from "./nav-progress";
 
 /** Paginación por links (funciona sin JS). `params` son los filtros vigentes a conservar. */
 export function Pagination({
@@ -9,6 +10,7 @@ export function Pagination({
   total,
   params,
   alwaysShow = false,
+  prefetchNext = false,
 }: {
   basePath: string;
   page: number;
@@ -17,6 +19,8 @@ export function Pagination({
   params: Record<string, string | undefined>;
   /** Se muestra también con una sola página (con los botones deshabilitados). */
   alwaysShow?: boolean;
+  /** Trae la página siguiente antes del clic. Solo en la web: en el panel los datos tienen que ser los del momento. */
+  prefetchNext?: boolean;
 }) {
   const pages = Math.max(1, Math.ceil(total / pageSize));
   if (pages <= 1 && !alwaysShow) return null;
@@ -34,6 +38,7 @@ export function Pagination({
         {page > 1 ? (
           <Link href={href(page - 1)} className={link} rel="prev">
             Anterior
+            <LinkProgress />
           </Link>
         ) : (
           <span className={disabled} aria-disabled="true">
@@ -41,8 +46,9 @@ export function Pagination({
           </span>
         )}
         {page < pages ? (
-          <Link href={href(page + 1)} className={link} rel="next">
+          <Link href={href(page + 1)} className={link} rel="next" prefetch={prefetchNext ? true : undefined}>
             Siguiente
+            <LinkProgress />
           </Link>
         ) : (
           <span className={disabled} aria-disabled="true">

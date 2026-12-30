@@ -43,7 +43,7 @@ export function SalesScreen({
       <SalesFilterBar filters={filters} methods={methods} today={today} showReset={!isToday || Boolean(method) || Boolean(status)} />
 
       {status !== "anulada" && (
-        <section aria-label="Totales del período" className="rounded-[var(--radius-card)] bg-surface p-5 shadow-sm">
+        <section aria-label="Totales del período" data-nav-results className="rounded-[var(--radius-card)] bg-surface p-5 shadow-sm">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <p className="text-sm text-muted">
               Vendido {period} · {list.totals.count} {list.totals.count === 1 ? "venta" : "ventas"}
@@ -68,7 +68,7 @@ export function SalesScreen({
         <EmptyState title={`No hay ventas ${period}`} text="Cambiá las fechas o los filtros para ver otras." />
       ) : (
         <>
-          <div className="overflow-x-auto rounded-[var(--radius-card)] bg-surface shadow-sm">
+          <div data-nav-results className="overflow-x-auto rounded-[var(--radius-card)] bg-surface shadow-sm">
             <table className="w-full min-w-[860px] border-collapse text-left text-sm">
               <caption className="sr-only">Ventas {period}</caption>
               <thead>

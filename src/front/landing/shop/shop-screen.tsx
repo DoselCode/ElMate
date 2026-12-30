@@ -51,7 +51,7 @@ export function ShopScreen({
           <ActiveFilters filters={filters} facets={facets} promoName={promoName} />
         </div>
 
-        <div className="mt-6">
+        <div className="mt-6" data-nav-results>
           {list.rows.length === 0 ? (
             <EmptyState
               title={hasFilters ? "No encontramos productos con esos filtros" : "Todavía no hay productos"}
@@ -60,7 +60,7 @@ export function ShopScreen({
           ) : (
             <>
               <ProductGrid products={list.rows} columns={3} />
-              <Pagination basePath="/tienda" page={filters.page} pageSize={pageSize} total={list.total} params={params} />
+              <Pagination basePath="/tienda" page={filters.page} pageSize={pageSize} total={list.total} params={params} prefetchNext />
             </>
           )}
         </div>

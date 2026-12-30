@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { MagnifyingGlass } from "@phosphor-icons/react";
+import { NavProgress } from "@/front/shared/ui/nav-progress";
 import type { ShopFilters } from "@/shared/types";
 import { useShopNavigation } from "./use-shop-navigation";
 
@@ -13,7 +14,7 @@ const DEBOUNCE_MS = 300;
  * es el que mandó este mismo campo, no se toca (se sigue escribiendo sin perder letras ni el foco).
  */
 export function ShopSearch({ filters }: { filters: ShopFilters }) {
-  const { apply } = useShopNavigation(filters);
+  const { apply, pending } = useShopNavigation(filters);
   const [q, setQ] = useState(filters.q);
   const [seenQ, setSeenQ] = useState(filters.q);
   const [sentQ, setSentQ] = useState(filters.q);
@@ -41,6 +42,7 @@ export function ShopSearch({ filters }: { filters: ShopFilters }) {
       }}
       className="relative"
     >
+      <NavProgress active={pending} />
       <MagnifyingGlass size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted" aria-hidden />
       <label htmlFor="shop-q" className="sr-only">Buscar productos</label>
       <input

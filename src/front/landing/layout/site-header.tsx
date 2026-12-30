@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useCallback, useEffect, useId, useRef, useState, useTransition } from "react";
 import { CaretDown, List, MagnifyingGlass, ShoppingCartSimple, X } from "@phosphor-icons/react";
+import { NavProgress } from "@/front/shared/ui/nav-progress";
 import { useCart } from "../cart/cart-provider";
 import { Logo } from "./logo";
 import { SearchPanel } from "./search-panel";
@@ -17,6 +18,13 @@ export function SiteHeader({ storeName, logo, links }: { storeName: string; logo
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const menuId = useId();
+  // Los menús se cierran al elegir y el link desaparece: la navegación (y su señal de carga) la lleva el header
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+  const navigate = (href: string) => (e: { preventDefault: () => void }) => {
+    e.preventDefault();
+    startTransition(() => router.push(href));
+  };
   const closeSearch = useCallback(() => setSearchOpen(false), []);
 
   // Al navegar se cierran el menú y el buscador (ajuste en el render, no en un efecto)
@@ -32,6 +40,7 @@ export function SiteHeader({ storeName, logo, links }: { storeName: string; logo
 
   return (
     <header className="sticky top-0 z-40 px-3 pt-3 sm:px-6">
+      <NavProgress active={pending} />
       <div className="relative mx-auto max-w-[82rem] rounded-[2rem] bg-surface/95 px-4 py-3 shadow-[0_6px_24px_rgb(16_21_28/0.06)] backdrop-blur sm:px-6">
         <div className="flex items-center justify-between gap-4">
           {/* El anillo del logo se completa a medida que se baja por la página */}
@@ -42,7 +51,7 @@ export function SiteHeader({ storeName, logo, links }: { storeName: string; logo
               {links.map((l) =>
                 l.children ? (
                   <li key={l.label}>
-                    <NavDropdown link={l} key={pathname} />
+                    <NavDropdown link={l} navigate={navigate} key={pathname} />
                   </li>
                 ) : (
                   <li key={l.href}>
@@ -113,6 +122,7 @@ export function SiteHeader({ storeName, logo, links }: { storeName: string; logo
                   <Link
                     href={l.href}
                     onClick={() => setMenuOpen(false)}
+                    onNavigate={navigate(l.href)}
                     className="block rounded-2xl px-4 py-3 font-bold hover:bg-primary-soft hover:text-primary"
                   >
                     {l.label}
@@ -124,6 +134,7 @@ export function SiteHeader({ storeName, logo, links }: { storeName: string; logo
                           <Link
                             href={c.href}
                             onClick={() => setMenuOpen(false)}
+                            onNavigate={navigate(c.href)}
                             className="block rounded-2xl px-4 py-2.5 font-semibold text-muted hover:bg-primary-soft hover:text-primary"
                           >
                             {c.label}
@@ -143,7 +154,7 @@ export function SiteHeader({ storeName, logo, links }: { storeName: string; logo
 }
 
 /** Desplegable de escritorio. Se cierra al elegir, al hacer clic afuera o con Escape. */
-function NavDropdown({ link }: { link: NavLink }) {
+function NavDropdown({ link, navigate }: { link: NavLink; navigate: (href: string) => (e: { preventDefault: () => void }) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -195,6 +206,7 @@ function NavDropdown({ link }: { link: NavLink }) {
               <Link
                 href={c.href}
                 onClick={() => setOpen(false)}
+                onNavigate={navigate(c.href)}
                 className="block rounded-2xl px-4 py-2.5 font-bold text-foreground transition-colors hover:bg-primary-soft hover:text-primary"
               >
                 {c.label}
@@ -205,6 +217,7 @@ function NavDropdown({ link }: { link: NavLink }) {
             <Link
               href={link.href}
               onClick={() => setOpen(false)}
+              onNavigate={navigate(link.href)}
               className="block rounded-2xl px-4 py-2.5 text-sm font-bold text-primary transition-colors hover:bg-primary-soft"
             >
               Ver todos los productos

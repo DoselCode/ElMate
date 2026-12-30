@@ -1,6 +1,7 @@
 "use client";
 
 import { X } from "@phosphor-icons/react";
+import { NavProgress } from "@/front/shared/ui/nav-progress";
 import { formatMoney } from "@/shared/format";
 import type { ShopFacets, ShopFilters } from "@/shared/types";
 import { useShopNavigation } from "./use-shop-navigation";
@@ -42,12 +43,13 @@ function chipsFor(f: ShopFilters, facets: ShopFacets, promoName: string | null):
 
 /** Lo que está filtrado, para sacar de a un filtro o todos juntos. */
 export function ActiveFilters({ filters, facets, promoName }: { filters: ShopFilters; facets: ShopFacets; promoName: string | null }) {
-  const { apply, clearAll } = useShopNavigation(filters);
+  const { apply, clearAll, pending } = useShopNavigation(filters);
   const chips = chipsFor(filters, facets, promoName);
   if (chips.length === 0) return null;
 
   return (
     <div className="flex flex-wrap items-center gap-2">
+      <NavProgress active={pending} />
       <ul className="contents">
         {chips.map((chip) => (
           <li key={chip.id}>

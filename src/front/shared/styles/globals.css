@@ -100,6 +100,31 @@ h2.font-display {
   display: none;
 }
 
+/* Señal de carga al filtrar o cambiar de página (shared/ui/nav-progress.tsx) */
+.nav-progress {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 60;
+  height: 3px;
+  background: var(--accent);
+  transform-origin: left;
+  animation: nav-progress 8s cubic-bezier(0.1, 0.7, 0.1, 1) both;
+}
+@keyframes nav-progress {
+  from {
+    transform: scaleX(0.08);
+  }
+  to {
+    transform: scaleX(0.95);
+  }
+}
+[data-nav-results] {
+  transition: opacity 0.15s;
+}
+body:has(> .nav-progress) [data-nav-results] {
+  opacity: 0.5;
+}
+
 dialog::backdrop {
   background: rgb(18 20 23 / 0.6);
 }

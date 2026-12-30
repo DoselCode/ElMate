@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useTransition, type ReactNode } from "react";
 import { Button } from "./button";
+import { NavProgress } from "./nav-progress";
 
 const DEBOUNCE_MS = 350;
 
@@ -81,6 +82,7 @@ export function AutoFilterForm({
         }
       }}
     >
+      <NavProgress active={pending} />
       {children}
       {hasFilters && (
         <Button variant="ghost" onClick={clear}>
