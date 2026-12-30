@@ -1,6 +1,8 @@
 import "server-only";
 import { guarded } from "@/back/admin/auth/guarded";
 import { requireAdmin, requireStaff } from "@/back/admin/auth/session";
+import { dataOrThrow } from "@/back/shared/db-errors";
+import { fetchAll } from "@/back/shared/fetch-all";
 import { createClient } from "@/back/shared/supabase/server";
 import { PAGE_SIZE, pageParam, param, safeSearch, uuidParam, type SearchParams } from "@/shared/query";
 import type {
@@ -85,6 +87,7 @@ export async function getStockSummary(): Promise<StockSummary> {
       activeCount().eq("low_stock", true).gt("stock", 0),
       activeCount().eq("stock", 0),
     ]);
+    for (const res of [total, low, out]) dataOrThrow(res, "el resumen de stock");
     return { total: total.count ?? 0, low: low.count ?? 0, out: out.count ?? 0 };
   });
 }
@@ -96,7 +99,10 @@ export async function getCatalogOptions(): Promise<{ categories: Option[]; suppl
       supabase.from("categories").select("id, name").order("sort_order").order("name"),
       supabase.from("suppliers").select("id, name").eq("active", true).order("name"),
     ]);
-    return { categories: (categories.data ?? []) as Option[], suppliers: (suppliers.data ?? []) as Option[] };
+    return {
+      categories: (dataOrThrow(categories, "las categorías") ?? []) as Option[],
+      suppliers: (dataOrThrow(suppliers, "los proveedores") ?? []) as Option[],
+    };
   });
 }
 
@@ -121,21 +127,18 @@ export async function getMovements(f: MovementFilters): Promise<Paged<MovementRo
 
 /** Tope del Excel: muy por encima del historial real, frena una descarga desmedida. */
 export const MOVEMENTS_EXPORT_LIMIT = 50_000;
-const EXPORT_CHUNK = 1000; // PostgREST devuelve hasta 1000 filas por pedido
 
 /** Todos los movimientos que coinciden con los filtros (sin paginar), para exportar a Excel. Solo admin. */
 export async function getMovementsForExport(f: MovementFilters): Promise<{ rows: MovementRow[]; error: boolean }> {
   // Primero el permiso (no en paralelo como guarded): pueden ser muchos pedidos seguidos
   await requireAdmin();
   const supabase = await createClient();
-  const rows: MovementRow[] = [];
-  while (rows.length < MOVEMENTS_EXPORT_LIMIT) {
-    const { data, error } = await movementsQuery(supabase, f).range(rows.length, rows.length + EXPORT_CHUNK - 1);
-    if (error) return { rows: [], error: true };
-    rows.push(...((data ?? []) as MovementRow[]));
-    if (!data || data.length < EXPORT_CHUNK) break;
+  try {
+    const rows = await fetchAll((from, to) => movementsQuery(supabase, f).range(from, to), MOVEMENTS_EXPORT_LIMIT);
+    return { rows: rows as MovementRow[], error: false };
+  } catch {
+    return { rows: [], error: true };
   }
-  return { rows: rows.slice(0, MOVEMENTS_EXPORT_LIMIT), error: false };
 }
 
 // ---- Producto para editar ------------------------------------------------------------------
@@ -164,7 +167,7 @@ export async function getProductForEdit(id: string): Promise<ProductForEdit | nu
     ]),
   );
 
-  const product = productRes.data;
+  const product = dataOrThrow(productRes, "el producto");
   if (!product) return null;
 
   // Sin variantes por un error de lectura, guardar el formulario las desactivaría: mejor fallar acá

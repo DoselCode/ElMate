@@ -10,7 +10,9 @@ import { Button, buttonClass } from "@/front/shared/ui/button";
 import { Modal } from "@/front/shared/ui/modal";
 import { inputClass } from "@/front/shared/ui/field";
 import { formatMoney, formatQuantity, parseDecimal } from "@/shared/format";
+import { saleAttempt } from "@/shared/sale-attempt";
 import type { PaymentMethod, SellableItem } from "@/shared/types";
+import { newUuid } from "@/shared/uuid";
 import { clearPosDraft, updatePosDraft, usePosDraft, type DiscountType, type Line } from "./pos-draft";
 
 /**
@@ -198,7 +200,7 @@ export function PosScreen({
     if (!canCharge) return;
     setError(undefined);
     startTransition(async () => {
-      const res = await createSaleAction({
+      const sale = {
         paymentMethodId: methodId,
         items: parsedLines.map((l) => ({
           variantId: l.item.variant_id,
@@ -215,7 +217,17 @@ export function PosScreen({
         notes: cashDiscount.pesos > 0
           ? `${notes.trim() ? `${notes.trim()} · ` : ""}Descuento en efectivo: ${formatMoney(cashDiscount.pesos)}`.slice(0, 300)
           : notes,
-      });
+      } as const;
+      const attempt = saleAttempt(draft.attempt, sale, newUuid);
+      updatePosDraft((d) => ({ ...d, attempt }));
+      let res: Awaited<ReturnType<typeof createSaleAction>>;
+      try {
+        res = await createSaleAction({ ...sale, requestId: attempt.id });
+      } catch {
+        // Sin respuesta: la venta pudo haberse registrado o no
+        setError("Se cortó la conexión. Volvé a cobrar sin cambiar nada: si la venta ya se había registrado, no se duplica.");
+        return;
+      }
       if (!res.ok) {
         setError(res.error);
         return;

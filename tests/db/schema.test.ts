@@ -305,6 +305,31 @@ describe("caja y ventas", () => {
     expect(Number((await as(adminId, () => rows("select unit_cost from public.sale_item_costs")))[0].unit_cost)).toBe(6500);
   });
 
+  it("cobrar dos veces con el mismo identificador registra una sola venta", async () => {
+    const pm = await paymentMethod("Efectivo");
+    const requestId = "7f1f4a52-3c58-4c0e-9a51-0d2f6f3a9b11";
+    const before = (await variantBySku("MATE-NEG-G")).stock;
+    const count = async () => Number((await rows("select count(*) as n from public.sales"))[0].n);
+    const salesBefore = await count();
+    const charge = async (id: string | null) =>
+      (await as(staffId, () =>
+        rows("select public.create_sale($1, $2, $3::jsonb, p_request_id => $4) as id", [sessionId, pm, JSON.stringify([{ variant_id: negId, quantity: 1 }]), id]),
+      ))[0].id;
+
+    const first = await charge(requestId);
+    expect(await charge(requestId)).toBe(first);
+    expect(await count()).toBe(salesBefore + 1);
+    expect((await variantBySku("MATE-NEG-G")).stock).toBe(before - 1);
+
+    // Sin identificador (versión anterior de la web) cada llamada es una venta
+    const a = await charge(null);
+    const b = await charge(null);
+    expect(a).not.toBe(b);
+
+    for (const id of [first, a, b]) await as(adminId, () => rows("select public.void_sale($1, 'Prueba de reintento')", [id]));
+    expect((await variantBySku("MATE-NEG-G")).stock).toBe(before);
+  });
+
   it("cada forma de pago aplica su ajuste sobre el total, después del descuento manual", async () => {
     // Efectivo -20 %: (11000 - 1000) * 0,8
     const cash = await sell(staffId, sessionId, "Efectivo", [{ variant_id: negId, quantity: 1 }], 1000);
